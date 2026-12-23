@@ -1,0 +1,49 @@
+{
+  "name": "offshoot",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Fork a running Postgres into an isolated, writable branch in about a second, on virtax.",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev:server": "tsx watch server/src/index.ts",
+    "dev:web": "vite --config web/vite.config.ts",
+    "dev": "concurrently -k \"pnpm dev:server\" \"pnpm dev:web\"",
+    "start": "tsx server/src/index.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.web.json",
+    "test": "vitest run",
+    "build:web": "vite build --config web/vite.config.ts",
+    "check": "pnpm typecheck && pnpm test && pnpm build:web",
+    "setup:primary": "tsx server/src/cli/setup-primary.ts",
+    "load": "tsx server/src/cli/load.ts",
+    "deciding-test": "tsx scripts/deciding-test.ts",
+    "showcase:build": "tsx scripts/build-showcase.ts"
+  },
+  "dependencies": {
+    "@fastify/static": "^11.0.0",
+    "@fontsource-variable/archivo": "^5.3.1",
+    "@fontsource/ibm-plex-mono": "^5.3.2",
+    "@fontsource/ibm-plex-sans": "^5.3.1",
+    "fastify": "^5.12.10",
+    "pg": "^8.23.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "virtax": "0.1.19",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "concurrently": "^10.1.0",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2"
+  }
+}

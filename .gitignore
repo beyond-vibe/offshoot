@@ -1,0 +1,12 @@
+node_modules/
+dist/
+coverage/
+.env
+.offshoot/
+.virtax-state/
+infra/aws/.virtax-state/
+infra/aws/bin/
+infra/aws/cluster.toml
+*.pem
+*.log
+.DS_Store
