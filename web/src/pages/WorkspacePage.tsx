@@ -1,0 +1,171 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { ChecksResponse, MachineView, StateResponse } from "../../../shared/src/types.ts";
+import type { PageProps } from "../App.tsx";
+import { api, ApiRequestError } from "../api.ts";
+import { Rail, displayName } from "../components/Rail.tsx";
+import { Stage } from "../components/Stage.tsx";
+import { Toast, type ToastState } from "../components/Toast.tsx";
+
+interface CheckState {
+  loading: boolean;
+  data?: ChecksResponse;
+  error?: string;
+}
+
+const ACTIVE = new Set(["creating", "running", "hibernated", "promoting"]);
+
+function errorMessage(e: unknown): string {
+  if (e instanceof ApiRequestError) return e.message;
+  return (e as Error)?.message ?? "Request failed";
+}
+
+export function WorkspacePage({ state, error, refresh }: PageProps) {
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [checks, setChecks] = useState<Record<string, CheckState>>({});
+  const [toast, setToast] = useState<ToastState | null>(null);
+  const [forking, setForking] = useState(false);
+
+  const showToast = useCallback((message: string, kind: "info" | "fail" = "info") => {
+    setToast({ id: Date.now() + Math.random(), message, kind });
+  }, []);
+
+  const machines = state?.machines ?? [];
+  const selected = useMemo(() => machines.find((m) => m.id === selectedId) ?? null, [machines, selectedId]);
+
+  useEffect(() => {
+    if (!state) return;
+    if (selectedId && machines.some((m) => m.id === selectedId)) return;
+    const next = state.writerId ?? machines[0]?.id ?? null;
+    setSelectedId(next);
+  }, [state, machines, selectedId]);
+
+  const loadChecks = useCallback(async (id: string) => {
+    setChecks((prev) => ({ ...prev, [id]: { ...prev[id], loading: true, error: undefined } }));
+    try {
+      const data = await api.checks(id);
+      setChecks((prev) => ({ ...prev, [id]: { loading: false, data } }));
+    } catch (e) {
+      setChecks((prev) => ({ ...prev, [id]: { loading: false, error: errorMessage(e) } }));
+    }
+  }, []);
+
+  const selectedStatus = selected?.status;
+  const selectedReadyAt = selected?.readyAt;
+  useEffect(() => {
+    if (!selectedId || selectedStatus !== "running") return;
+    void loadChecks(selectedId);
+  }, [selectedId, selectedStatus, selectedReadyAt, loadChecks]);
+
+  const writer = machines.find((m) => m.id === state?.writerId) ?? null;
+  const activeBranches = machines.filter((m) => m.kind === "branch" && ACTIVE.has(m.status)).length;
+
+  const forkParent: MachineView | null = selected && selected.id !== state?.writerId ? selected : writer;
+  const forkReason = useMemo(() => {
+    if (!state) return "Loading…";
+    if (!writer) return "No primary database yet.";
+    if (state.busy || forking) return "Fork in progress…";
+    if (!forkParent) return "Pick a database to fork from.";
+    if (forkParent.status !== "running") return `${displayName(forkParent)} is ${forkParent.status} — pick a running database`;
+    if (activeBranches >= state.limits.maxBranches) return `Branch limit ${state.limits.maxBranches} reached`;
+    return null;
+  }, [state, writer, forking, forkParent, activeBranches]);
+
+  const forkLabel = forkParent && forkParent.id !== state?.writerId ? `Fork from ${displayName(forkParent)}` : "Fork from primary";
+
+  const handleFork = useCallback(async () => {
+    if (!forkParent || forkReason) return;
+    setForking(true);
+    try {
+      const { id } = await api.fork(forkParent.id);
+      setSelectedId(id);
+      refresh();
+      showToast(`Forking ${displayName(forkParent)} → ${id}`);
+    } catch (e) {
+      showToast(errorMessage(e), "fail");
+      refresh();
+    } finally {
+      setForking(false);
+    }
+  }, [forkParent, forkReason, refresh, showToast]);
+
+  const handleCopied = useCallback(
+    (ok: boolean, what = "Copied") => showToast(ok ? `${what} to clipboard` : "Could not copy — select and copy manually", ok ? "info" : "fail"),
+    [showToast],
+  );
+
+  if (!state) {
+    return (
+      <main className="workspace workspace--single">
+        <section className="stage">
+          <span className="label">Offshoot</span>
+          <h1 className="stage__title" style={{ marginTop: 8 }}>
+            {error ? "Waiting for the controller" : "Reading cluster…"}
+          </h1>
+          {error && (
+            <>
+              <p className="muted" style={{ marginTop: 8 }}>
+                {error}
+              </p>
+              <button type="button" className="btn btn--ghost" style={{ marginTop: 16 }} onClick={refresh}>
+                Retry
+              </button>
+            </>
+          )}
+        </section>
+      </main>
+    );
+  }
+
+  if (machines.length === 0) {
+    return (
+      <main className="workspace workspace--single">
+        <section className="stage empty-state">
+          <span className="label">Not configured</span>
+          <h1 className="empty-state__title">No primary database yet.</h1>
+          <pre className="empty-state__cmd mono">pnpm setup:primary</pre>
+          <p className="empty-state__body">
+            This creates the Postgres machine, the writer port and the seeded dataset on the virtax cluster. It takes about two minutes the first time.
+          </p>
+          <button type="button" className="btn btn--ghost" onClick={refresh}>
+            Retry
+          </button>
+        </section>
+      </main>
+    );
+  }
+
+  return (
+    <main className="workspace">
+      <Rail
+        machines={machines}
+        writerId={state.writerId}
+        selectedId={selectedId}
+        onSelect={setSelectedId}
+        onFork={() => void handleFork()}
+        forkLabel={forkLabel}
+        forkDisabledReason={forkReason}
+        forkBusy={forking}
+      />
+      <section className="stage">
+        {selected ? (
+          <Stage
+            state={state}
+            machine={selected}
+            checks={checks[selected.id]?.data ?? null}
+            checksLoading={!!checks[selected.id]?.loading}
+            checksError={checks[selected.id]?.error ?? null}
+            onRunChecks={() => void loadChecks(selected.id)}
+            onFork={() => void handleFork()}
+            forkDisabledReason={forkReason}
+            onCopied={handleCopied}
+            refresh={refresh}
+            toast={showToast}
+          />
+        ) : (
+          <p className="muted">Select a database.</p>
+        )}
+      </section>
+      <Toast toast={toast} onDone={() => setToast(null)} />
+    </main>
+  );
+}

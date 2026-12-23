@@ -1,0 +1,114 @@
+import type { ChecksResponse, MachineView, StateResponse } from "../../../shared/src/types.ts";
+import { Link } from "../router.tsx";
+import { ChecksPanel } from "./ChecksPanel.tsx";
+import { StateChip } from "./StateChip.tsx";
+import { copyText } from "../clipboard.ts";
+
+function fmtInt(n: number | string | undefined | null): string {
+  if (n === undefined || n === null || !/^-?\d+$/.test(String(n))) return "—";
+  return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}
+
+export function WriterStage(props: {
+  state: StateResponse;
+  machine: MachineView;
+  checks: ChecksResponse | null;
+  checksLoading: boolean;
+  checksError: string | null;
+  onRunChecks: () => void;
+  onFork: () => void;
+  forkDisabledReason: string | null;
+  onCopied: (ok: boolean, what?: string) => void;
+}) {
+  const { state, machine, checks, checksLoading, checksError, onRunChecks, onFork, forkDisabledReason, onCopied } = props;
+  const check = (id: string) => checks?.checks.find((c) => c.id === id);
+  const ledger = check("ledger-total");
+  const noRestart = check("no-restart");
+  const load = state.load;
+  const loadRunning = !!load?.running;
+
+  return (
+    <>
+      <div className="stage__eyebrow">
+        <span className="label">Writer · Postgres 17 · primary network</span>
+      </div>
+      <div className="stage__title-row">
+        <div className="stage__title-left">
+          <h1 className="stage__title">{machine.id === "primary" ? "primary" : machine.id}</h1>
+          <span className="chip chip--branch">Writer</span>
+          <StateChip status={machine.status} />
+        </div>
+        <div className="stage__title-actions">
+          {machine.dsn && (
+            <button
+              type="button"
+              className="btn btn--ghost btn--sm"
+              onClick={async () => onCopied(await copyText(machine.dsn ?? ""), "DSN copied")}
+            >
+              Copy DSN
+            </button>
+          )}
+        </div>
+      </div>
+
+      <section className="instrument" aria-label="Writer readout">
+        <div className="instrument__cell">
+          <span className="label label--stage">Ledger total</span>
+          <span className="instrument__value">{ledger ? ledger.actual : "—"}</span>
+          <span className="instrument__sub mono">
+            sum(accounts.balance) · {ledger ? (ledger.pass ? "invariant holds" : "invariant FAILED") : "run checks"}
+          </span>
+        </div>
+        <div className="instrument__cell">
+          <span className="label label--stage">Commit rate</span>
+          <span className="instrument__value">{loadRunning ? `${load?.ratePerSec ?? 0} /s` : "—"}</span>
+          <span className="instrument__sub mono">
+            {loadRunning
+              ? `committed ${fmtInt(load?.committed)} · failed ${fmtInt(load?.failed)}`
+              : load
+                ? `Last run: ${fmtInt(load.committed)} committed · ${fmtInt(load.failed)} failed`
+                : "No load running. Start it with pnpm load."}
+          </span>
+        </div>
+        <div className="instrument__cell">
+          <span className="label label--stage">Postgres started</span>
+          <span className="instrument__value instrument__value--sm">{noRestart?.expected ?? machine.readyAt?.replace(/\.\d+Z$/, "Z") ?? "—"}</span>
+          <span className="instrument__sub mono">postmaster start time · never restarted</span>
+        </div>
+      </section>
+
+      {machine.error && (
+        <p className="stage__error-line" role="alert">
+          {machine.error}
+        </p>
+      )}
+
+      <div className="stage__actions">
+        <button type="button" className="btn btn--ghost" onClick={onFork} disabled={!!forkDisabledReason}>
+          Fork from this database
+        </button>
+        <Link to="/evidence" className="btn btn--ghost">
+          Evidence ↗
+        </Link>
+      </div>
+
+      <ChecksPanel
+        checks={checks}
+        loading={checksLoading}
+        error={checksError}
+        onRun={onRunChecks}
+        note="Checks compare the writer with its seeded ledger invariant and its original Postgres start time."
+      />
+
+      <p className="stage__note">SQL runs on branches only. The writer stays read-only here.</p>
+
+      {machine.dsn && (
+        <div className="dsn-line mono">
+          <span className="label">DSN</span>
+          <code className="dsn-line__code">{machine.dsn.replace(/:[^:@/]+@/, ":••••••@")}</code>
+          <span className="muted">password hidden — Copy DSN copies the full string</span>
+        </div>
+      )}
+    </>
+  );
+}
