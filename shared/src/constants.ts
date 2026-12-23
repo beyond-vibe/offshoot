@@ -42,3 +42,6 @@ export const SQL_PRESETS = [
   { id: "probe", label: "Branch-only table", sql: PRESET_BRANCH_PROBE },
   { id: "invariant", label: "Invariant check", sql: PRESET_INVARIANT },
 ] as const;
+
+/** Public repository URL (created by the founder before submission; verified in the access check). */
+export const REPO_URL = "https://github.com/PhiBao/offshoot";
