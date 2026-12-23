@@ -1019,3 +1019,7 @@
     padding: 0 4px;
   }
 }
+
+.instrument__sub--warn {
+  color: #f1c9a0;
+}

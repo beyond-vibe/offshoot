@@ -178,12 +178,21 @@ export interface EvidenceNegative {
   passed: boolean;
 }
 
+export interface EvidenceContinuity {
+  parentStartBefore: string;
+  parentStartAfter: string;
+  branchStart: string;
+  method: string;
+  passed: boolean;
+}
+
 export interface EvidenceFile {
   runId: string;
   startedAt: string;
   finishedAt: string;
   commit: string;
   pass: boolean;
+  continuity?: EvidenceContinuity;
   fixture: EvidenceFixture;
   environment: EvidenceEnvironment;
   timings: Timings & { totalMs: number };

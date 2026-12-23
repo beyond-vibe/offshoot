@@ -138,15 +138,17 @@ export interface BuildChecksInput {
   target: DbFacts;
   writer: DbFacts | null;
   expectedTotal: string;
-  primaryPgStartedAt: string;
-  primaryPgStartedText?: string;
+  /** Branch: the parent's pg_postmaster_start_time() immediately before capture. Writer: the provisioning-time start (history only). */
+  referenceStartedAt: string;
+  referenceStartedText?: string;
+  referenceAvailable?: boolean;
   isWriter: boolean;
-  /** Present when the branch probe table exists: whether the writer also has it. */
+  /** Present when the branch probe table exists: whether the writer also has it. (Demo only; not used as the divergence proof.) */
   probe?: { onBranch: boolean; onWriter: boolean };
 }
 
 export function buildChecks(input: BuildChecksInput): Check[] {
-  const { target, writer, expectedTotal, primaryPgStartedAt, isWriter } = input;
+  const { target, writer, expectedTotal, referenceStartedAt, isWriter } = input;
   const checks: Check[] = [];
 
   checks.push({
@@ -168,14 +170,28 @@ export function buildChecks(input: BuildChecksInput): Check[] {
     note: `${formatInt(target.transfers)} transfers, ${formatInt(target.events)} events`,
   });
 
-  checks.push({
-    id: CHECKS.noRestart,
-    label: "Postgres never restarted",
-    expected: input.primaryPgStartedText ?? primaryPgStartedAt,
-    actual: target.started,
-    pass: !!primaryPgStartedAt && target.epoch === primaryPgStartedAt,
-    note: "pg_postmaster_start_time() equals the primary's first start time",
-  });
+  if (isWriter) {
+    checks.push({
+      id: CHECKS.restartHistory,
+      label: "Postgres unchanged since provisioning",
+      expected: input.referenceStartedText ?? referenceStartedAt ?? "unknown",
+      actual: target.started,
+      pass: !!referenceStartedAt && target.epoch === referenceStartedAt,
+      note: "history only — fork continuity is measured against the parent at capture",
+    });
+  } else {
+    const available = input.referenceAvailable !== false && !!referenceStartedAt;
+    checks.push({
+      id: CHECKS.noRestart,
+      label: "Postgres never restarted",
+      expected: available ? (input.referenceStartedText ?? referenceStartedAt) : "unknown — no capture reference",
+      actual: target.started,
+      pass: available && target.epoch === referenceStartedAt,
+      note: available
+        ? "pg_postmaster_start_time() equals the parent's start immediately before capture"
+        : "no capture reference was recorded for this fork (legacy); continuity is unknown",
+    });
+  }
 
   if (!isWriter) {
     let pass = false;

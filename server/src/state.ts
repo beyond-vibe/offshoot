@@ -23,9 +23,16 @@ export interface MachineRecord {
   readyAt: string | null;
   hibernatedAt: string | null;
   promotedAt: string | null;
+  parentPgStartedAt: string | null;
+  parentPgStartedText: string | null;
+  parentPgStartedAfter: string | null;
+  parentPgStartedAfterText: string | null;
+  witnessPreToken: string | null;
+  witnessPostToken: string | null;
+  witnessBranchToken: string | null;
 }
 
-export type NewMachine = Omit<MachineRecord, "label" | "parentId" | "originPointId" | "machineId" | "bootDiskId" | "dataDiskId" | "networkId" | "portId" | "port" | "address" | "status" | "isWriter" | "timings" | "error" | "readyAt" | "hibernatedAt" | "promotedAt"> & {
+export type NewMachine = Omit<MachineRecord, "label" | "parentId" | "originPointId" | "machineId" | "bootDiskId" | "dataDiskId" | "networkId" | "portId" | "port" | "address" | "status" | "isWriter" | "timings" | "error" | "readyAt" | "hibernatedAt" | "promotedAt" | "parentPgStartedAt" | "parentPgStartedText" | "parentPgStartedAfter" | "parentPgStartedAfterText" | "witnessPreToken" | "witnessPostToken" | "witnessBranchToken"> & {
   label?: string | null;
   parentId?: string | null;
   originPointId?: string | null;
@@ -43,6 +50,13 @@ export type NewMachine = Omit<MachineRecord, "label" | "parentId" | "originPoint
   readyAt?: string | null;
   hibernatedAt?: string | null;
   promotedAt?: string | null;
+  parentPgStartedAt?: string | null;
+  parentPgStartedText?: string | null;
+  parentPgStartedAfter?: string | null;
+  parentPgStartedAfterText?: string | null;
+  witnessPreToken?: string | null;
+  witnessPostToken?: string | null;
+  witnessBranchToken?: string | null;
 };
 
 export type MachinePatch = Partial<Omit<MachineRecord, "id" | "kind" | "createdAt">>;
@@ -88,6 +102,13 @@ const COLUMNS: Record<keyof MachineRecord, string> = {
   readyAt: "ready_at",
   hibernatedAt: "hibernated_at",
   promotedAt: "promoted_at",
+  parentPgStartedAt: "parent_pg_started_at",
+  parentPgStartedText: "parent_pg_started_text",
+  parentPgStartedAfter: "parent_pg_started_after",
+  parentPgStartedAfterText: "parent_pg_started_after_text",
+  witnessPreToken: "witness_pre_token",
+  witnessPostToken: "witness_post_token",
+  witnessBranchToken: "witness_branch_token",
 };
 
 type Row = Record<string, unknown>;
@@ -123,6 +144,13 @@ function toRecord(row: Row): MachineRecord {
     readyAt: row.ready_at === null || row.ready_at === undefined ? null : String(row.ready_at),
     hibernatedAt: row.hibernated_at === null || row.hibernated_at === undefined ? null : String(row.hibernated_at),
     promotedAt: row.promoted_at === null || row.promoted_at === undefined ? null : String(row.promoted_at),
+    parentPgStartedAt: row.parent_pg_started_at === null || row.parent_pg_started_at === undefined ? null : String(row.parent_pg_started_at),
+    parentPgStartedText: row.parent_pg_started_text === null || row.parent_pg_started_text === undefined ? null : String(row.parent_pg_started_text),
+    parentPgStartedAfter: row.parent_pg_started_after === null || row.parent_pg_started_after === undefined ? null : String(row.parent_pg_started_after),
+    parentPgStartedAfterText: row.parent_pg_started_after_text === null || row.parent_pg_started_after_text === undefined ? null : String(row.parent_pg_started_after_text),
+    witnessPreToken: row.witness_pre_token === null || row.witness_pre_token === undefined ? null : String(row.witness_pre_token),
+    witnessPostToken: row.witness_post_token === null || row.witness_post_token === undefined ? null : String(row.witness_post_token),
+    witnessBranchToken: row.witness_branch_token === null || row.witness_branch_token === undefined ? null : String(row.witness_branch_token),
   };
 }
 
@@ -178,6 +206,13 @@ export class State {
       readyAt: input.readyAt ?? null,
       hibernatedAt: input.hibernatedAt ?? null,
       promotedAt: input.promotedAt ?? null,
+      parentPgStartedAt: input.parentPgStartedAt ?? null,
+      parentPgStartedText: input.parentPgStartedText ?? null,
+      parentPgStartedAfter: input.parentPgStartedAfter ?? null,
+      parentPgStartedAfterText: input.parentPgStartedAfterText ?? null,
+      witnessPreToken: input.witnessPreToken ?? null,
+      witnessPostToken: input.witnessPostToken ?? null,
+      witnessBranchToken: input.witnessBranchToken ?? null,
     };
     const cols = Object.keys(COLUMNS) as Array<keyof MachineRecord>;
     const stmt = this.db.prepare(

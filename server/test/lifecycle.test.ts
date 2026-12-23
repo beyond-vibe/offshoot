@@ -232,19 +232,61 @@ describe("reconcile and checks", () => {
     expect(byId["point-in-time"]?.note).toContain("15 transfers ahead");
   });
 
-  it("fails the no-restart check when Postgres started at a different time", async () => {
+  it("fails the no-restart check when the branch start differs from its parent capture reference", async () => {
     const sql: SqlOps = {
       waitReady: async () => {},
       query: async <T extends Record<string, unknown>>(): Promise<T[]> =>
-        [facts({ epoch: "1700009999", started: "2026-12-24T00:16:39Z" })] as unknown as T[],
+        [facts({ epoch: "1700000000", started: "2026-12-24T00:00:00Z" })] as unknown as T[],
       run: async () => ({ command: "SELECT", columns: [], rows: [], rowCount: 0 }),
     };
-    const { deps: baseDeps } = await primed();
-    await forkBranch(baseDeps, { id: "b-eeee" });
-    const res = await runChecks({ ...baseDeps, sql }, "b-eeee");
+    const { state, deps: base } = await primed();
+    const deps = { ...base, sql };
+    await forkBranch(deps, { id: "b-eeee" });
+    // the branch now reports a different Postgres start than the parent start recorded at capture
+    state.updateMachine("b-eeee", { parentPgStartedAt: "1699999999", parentPgStartedText: "2026-12-23T23:59:59Z" });
+    const res = await runChecks(deps, "b-eeee");
     const noRestart = res.checks.find((c) => c.id === "no-restart");
     expect(noRestart?.pass).toBe(false);
-    expect(noRestart?.expected).toBe("2026-12-24T00:00:00Z");
+    expect(noRestart?.expected).toBe("2026-12-23T23:59:59Z");
+    expect(noRestart?.actual).toBe("2026-12-24T00:00:00Z");
+  });
+
+  it("records the parent start before and after capture and verifies the branch against it", async () => {
+    let calls = 0;
+    const epochs = ["1700000500", "1700000500", "1700000500"];
+    const sql: SqlOps = {
+      waitReady: async () => {},
+      query: async <T extends Record<string, unknown>>(port: number, q: string): Promise<T[]> => {
+        if (q.includes("pg_postmaster_start_time") && !q.includes("SELECT 1")) {
+          const epoch = epochs[Math.min(calls, epochs.length - 1)]!;
+          calls++;
+          return [{ epoch, started: epoch === "1700000500" ? "2026-12-24T00:08:20Z" : "2026-12-24T00:08:21Z" }] as unknown as T[];
+        }
+        return [facts({ epoch: "1700000000", started: "2026-12-24T00:00:00Z" })] as unknown as T[];
+      },
+      run: async () => ({ command: "SELECT", columns: [], rows: [], rowCount: 0 }),
+    };
+    const { state, deps } = await primed();
+    const withSql = { ...deps, sql };
+    const b = await forkBranch(withSql, { id: "b-1234" });
+    const row = state.getMachine(b.id)!;
+    expect(row.parentPgStartedAt).toBe("1700000500");
+    expect(row.parentPgStartedText).toBe("2026-12-24T00:08:20Z");
+    expect(row.parentPgStartedAfter).toBe("1700000500");
+    expect(row.parentPgStartedAfterText).toBe("2026-12-24T00:08:20Z");
+    // a parent restart during capture fails the fork and cleans up
+    let n = 0;
+    const badSql: SqlOps = {
+      waitReady: async () => {},
+      query: async <T extends Record<string, unknown>>(): Promise<T[]> => {
+        n++;
+        const epoch = n <= 1 ? "1700000000" : "1700000001";
+        return [{ epoch, started: epoch }] as unknown as T[];
+      },
+      run: async () => ({ command: "SELECT", columns: [], rows: [], rowCount: 0 }),
+    };
+    await expect(forkBranch({ ...deps, sql: badSql }, { id: "b-4321" })).rejects.toMatchObject({ code: "parent-restarted-during-capture" });
+    expect(state.getMachine("b-4321")?.status).toBe("failed");
   });
 
   it("refuses checks on a hibernated branch and when not seeded", async () => {

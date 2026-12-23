@@ -125,7 +125,7 @@ export function FactsList({ ev }: { ev: EvidenceFile }) {
     ["Dataset", `${fmtBytes(ev.fixture.dbSizeBytes)} · ${fmtNum(ev.fixture.accounts)} accounts · ${fmtNum(ev.fixture.transfers)} transfers · ${fmtNum(ev.fixture.events)} events`],
     ["Load", `${ev.load.concurrency} writers · ${fmtNum(ev.load.committed)} committed · ${fmtNum(ev.load.failed)} failed · p50 ${ev.load.p50Ms ?? "—"} ms · p95 ${ev.load.p95Ms ?? "—"} ms`],
     ["Fork steps", `capture ${ev.timings.captureMs} ms · copy ${ev.timings.copyMs} ms · start ${ev.timings.createMs} ms · first SQL ${ev.timings.readyMs} ms`],
-    ["Postmaster start", ev.postmasterStart],
+    ["Continuity reference", ev.continuity ? `parent before ${ev.continuity.parentStartBefore} · after ${ev.continuity.parentStartAfter} · branch ${ev.continuity.branchStart} · ${ev.continuity.passed ? "identical" : "MISMATCH"}` : `postmaster start ${ev.postmasterStart} (no capture reference recorded)`],
     ["Run", `${ev.runId} · finished ${ev.finishedAt} · commit ${ev.commit}`],
     ["Negative case", `branch max ${fmtNum(ev.negative.branchMaxTransferId)} vs writer max ${fmtNum(ev.negative.primaryMaxTransferIdAfter)} · probe on writer: ${ev.negative.branchProbeOnPrimary ? "yes" : "no"} · ${ev.negative.passed ? "passed" : "failed"}`],
   ];

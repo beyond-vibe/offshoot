@@ -1,7 +1,7 @@
 import type { MachineRecord, State } from "../state.ts";
 import type { Config } from "../config.ts";
 import { OffshootError } from "../errors.ts";
-import { readFacts, buildChecks, type SqlOps } from "../services/checks.ts";
+import { readFacts, readStartTime, buildChecks, type SqlOps } from "../services/checks.ts";
 import type { Check, ChecksResponse, Timings } from "../../../shared/src/types.ts";
 import { MAX_BRANCHES, NETWORK_BRANCHES, PGDATA_MOUNT, PG_PORT } from "../../../shared/src/constants.ts";
 import type { VirtaxOps, VxPoint } from "./client.ts";
@@ -122,14 +122,31 @@ async function materializeFromPoint(
   timings.createMs = elapsed(createStart);
   state.addEvent({ machineId: id, kind: "fork.create.done", data: { ms: timings.createMs, machineId: machine.id } });
 
-  // wait for Postgres to accept queries on the branch's own port
+  // wait for Postgres to accept queries on the branch's own port, then verify continuity against the capture reference
   const readyStart = performance.now();
   await sql.waitReady(port.port, 30_000);
+  const branchStart = await readStartTime(sql, port.port);
+  const rowNow = state.getMachine(id);
+  const referenceEpoch = rowNow?.parentPgStartedAt ?? null;
+  if (!referenceEpoch) {
+    throw new OffshootError("continuity-unknown", "no parent capture start reference was recorded for this fork", 409);
+  }
+  if (branchStart.epoch !== referenceEpoch) {
+    throw new OffshootError(
+      "continuity-failed",
+      `branch Postgres started at ${branchStart.started}, but the parent at capture started at ${rowNow?.parentPgStartedText ?? referenceEpoch}`,
+      500,
+    );
+  }
   timings.readyMs = elapsed(readyStart);
   timings.totalMs = elapsed(started);
 
   const updated = state.updateMachine(id, { status: "running", timings, readyAt: nowIso(deps), error: null });
-  state.addEvent({ machineId: id, kind: "fork.ready", data: { timings, machineId: machine.id, port: port.port } });
+  state.addEvent({
+    machineId: id,
+    kind: "fork.ready",
+    data: { timings, machineId: machine.id, port: port.port, started: branchStart.started, parentStarted: rowNow?.parentPgStartedText ?? referenceEpoch },
+  });
   if (!updated) throw new OffshootError("state-error", "branch row disappeared", 500);
   return updated;
 }
@@ -171,12 +188,23 @@ export async function forkBranch(deps: ForkDeps, options: ForkOptions = {}): Pro
   const timings: Timings = {};
 
   try {
+    // Continuity reference: the parent's real Postgres start immediately before capture, verified again after capture.
+    if (!parent.port) throw new OffshootError("parent-no-port", `${parent.name} has no port to read its Postgres start time`, 409);
+    const before = await readStartTime(deps.sql, parent.port);
+    state.updateMachine(id, { parentPgStartedAt: before.epoch, parentPgStartedText: before.started });
+
     const capStart = performance.now();
-    state.addEvent({ machineId: id, kind: "fork.capture.started", data: { parentId: parent.id } });
+    state.addEvent({ machineId: id, kind: "fork.capture.started", data: { parentId: parent.id, parentStarted: before.started } });
     const point = await ops.capture(parent.machineId!, branchPointName(id));
     timings.captureMs = elapsed(capStart);
     state.updateMachine(id, { originPointId: point.id });
     state.addEvent({ machineId: id, kind: "fork.capture.done", data: { pointId: point.id, ms: timings.captureMs } });
+
+    const after = await readStartTime(deps.sql, parent.port);
+    state.updateMachine(id, { parentPgStartedAfter: after.epoch, parentPgStartedAfterText: after.started });
+    if (after.epoch !== before.epoch) {
+      throw new OffshootError("parent-restarted-during-capture", `parent Postgres restarted during capture (${before.started} -> ${after.started})`, 409);
+    }
     return await materializeFromPoint(deps, id, point, timings, started);
   } catch (e) {
     const err = asOffshootError(e);
@@ -443,8 +471,8 @@ export async function runChecks(deps: ForkDeps, id: string): Promise<ChecksRespo
   if (!expectedTotal) {
     throw new OffshootError("not-seeded", "the primary has not been seeded yet; run pnpm setup:primary", 409);
   }
-  const primaryPgStartedAt = state.getSetting("primary_pg_started_at");
-  if (!primaryPgStartedAt) throw new OffshootError("invalid-state", "primary_pg_started_at setting is missing", 500);
+  const provisionedStart = state.getSetting("primary_pg_started_at");
+  if (!provisionedStart) throw new OffshootError("invalid-state", "primary_pg_started_at setting is missing", 500);
 
   const isWriter = target.isWriter || writerIdOf(state) === target.id;
   const facts = await readFacts(sql, target.port);
@@ -468,12 +496,15 @@ export async function runChecks(deps: ForkDeps, id: string): Promise<ChecksRespo
     }
   }
 
+  const referenceStartedAt = isWriter ? provisionedStart : (target.parentPgStartedAt ?? "");
+  const referenceStartedText = isWriter ? state.getSetting("primary_pg_started_text") : (target.parentPgStartedText ?? undefined);
   const checks: Check[] = buildChecks({
     target: facts,
     writer: writerFacts,
     expectedTotal,
-    primaryPgStartedAt,
-    primaryPgStartedText: state.getSetting("primary_pg_started_text"),
+    referenceStartedAt,
+    referenceStartedText,
+    referenceAvailable: isWriter ? true : !!target.parentPgStartedAt,
     isWriter,
     probe,
   });

@@ -28,7 +28,7 @@ const facts = (over: Partial<DbFacts> = {}): DbFacts => ({
   ...over,
 });
 
-const BASE = { expectedTotal: "1000", primaryPgStartedAt: "100", primaryPgStartedText: "2026-12-24T00:00:00Z", isWriter: false };
+const BASE = { expectedTotal: "1000", referenceStartedAt: "100", referenceStartedText: "2026-12-24T00:00:00Z", isWriter: false };
 
 function byId(checks: ReturnType<typeof buildChecks>) {
   return Object.fromEntries(checks.map((c) => [c.id, c]));
@@ -53,9 +53,19 @@ describe("checks never pass unless the evidence supports them", () => {
     expect(byId(buildChecks({ ...BASE, target: facts({ transfers: "10", events: "9" }), writer: facts() }))["paired-rows"]?.pass).toBe(false);
   });
 
-  it("fails no-restart when the postmaster start differs or the primary start is missing", () => {
+  it("fails no-restart when the branch start differs from the parent capture reference or the reference is missing", () => {
     expect(byId(buildChecks({ ...BASE, target: facts({ epoch: "101", started: "different" }), writer: facts() }))["no-restart"]?.pass).toBe(false);
-    expect(byId(buildChecks({ ...BASE, primaryPgStartedAt: "", target: facts(), writer: facts() }))["no-restart"]?.pass).toBe(false);
+    expect(byId(buildChecks({ ...BASE, referenceStartedAt: "", referenceAvailable: false, target: facts(), writer: facts() }))["no-restart"]?.pass).toBe(false);
+  });
+
+  it("reports writer restart history separately from fork continuity", () => {
+    const restarted = byId(buildChecks({ ...BASE, isWriter: true, target: facts({ epoch: "200", started: "later" }), writer: null }));
+    expect(restarted["restart-history"]?.pass).toBe(false);
+    expect(restarted["restart-history"]?.actual).toBe("later");
+    expect(restarted["restart-history"]?.expected).toBe("2026-12-24T00:00:00Z");
+    expect(restarted["no-restart"]).toBeUndefined();
+    const same = byId(buildChecks({ ...BASE, isWriter: true, target: facts(), writer: null }));
+    expect(same["restart-history"]?.pass).toBe(true);
   });
 
   it("fails point-in-time when the writer facts are missing or the branch is ahead of the writer", () => {
@@ -74,7 +84,8 @@ describe("checks never pass unless the evidence supports them", () => {
   it("omits branch-only checks for the writer itself", () => {
     const c = byId(buildChecks({ ...BASE, isWriter: true, target: facts(), writer: null }));
     expect(c["point-in-time"]).toBeUndefined();
-    expect(c["no-restart"]?.pass).toBe(true);
+    expect(c["no-restart"]).toBeUndefined();
+    expect(c["restart-history"]?.pass).toBe(true);
   });
 });
 

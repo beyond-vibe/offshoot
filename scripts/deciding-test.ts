@@ -11,7 +11,7 @@ import { loadConfig, loadDotEnv, readSecrets, gitCommit, ROOT } from "../server/
 import { openDb } from "../server/src/db.ts";
 import { State } from "../server/src/state.ts";
 import { connectVirtax, createVirtaxOps, type VirtaxOps } from "../server/src/virtax/client.ts";
-import { createPgOps, readFacts, buildChecks } from "../server/src/services/checks.ts";
+import { createPgOps, readFacts, readStartTime, buildChecks } from "../server/src/services/checks.ts";
 import { startLoad, type LoadHandle } from "../server/src/services/load.ts";
 import { deleteBranch, forkBranch } from "../server/src/virtax/branches.ts";
 import { OffshootError } from "../server/src/errors.ts";
@@ -82,6 +82,8 @@ function writeEvidenceMarkdown(ev: EvidenceFile): void {
 
 **Fork (load running):** capture a virtax point of the running primary, copy its frozen boot and data disks (copy-on-write), create a branch machine from the point on the isolated \`offshoot-branches\` network, allocate a public port, wait for \`SELECT 1\`. Total **${ev.readyMs} ms** (capture ${ev.timings.captureMs ?? "—"} ms · copy ${ev.timings.copyMs ?? "—"} ms · start ${ev.timings.createMs ?? "—"} ms · first SQL ${ev.timings.readyMs ?? "—"} ms).
 
+**Continuity reference:** ${ev.continuity ? `\`pg_postmaster_start_time()\` on the parent immediately before capture (${ev.continuity.parentStartBefore}) and after capture (${ev.continuity.parentStartAfter}), compared with the branch at readiness (${ev.continuity.branchStart}) — ${ev.continuity.passed ? "identical" : "MISMATCH"}.` : "not recorded in this run."} ${ev.continuity?.method ?? ""}
+
 | Result | Check | Expected | Observed |
 |---|---|---|---|
 ${rows}
@@ -144,10 +146,6 @@ async function main(): Promise<void> {
       throw new Error("no running writer; start the primary or promote a running branch first");
     }
     const writerPort = writer.port;
-    const primaryPgStartedAt = state.getSetting("primary_pg_started_at");
-    const primaryPgStartedText = state.getSetting("primary_pg_started_text");
-    if (!primaryPgStartedAt) throw new Error("primary_pg_started_at setting is missing; re-run pnpm setup:primary");
-
     log(`run ${runId} against writer ${writer.id} (machine ${writer.machineId}, port ${writerPort})`);
 
     // fixture facts before the baseline
@@ -224,12 +222,28 @@ async function main(): Promise<void> {
     const probe = { onBranch: !!bp?.present, onWriter: !!wp?.present };
     if (!probe.onBranch) throw new Error("branch_probe was not created on the branch");
 
+    const branchRow = state.getMachine(branch.id);
+    if (!branchRow?.parentPgStartedAt) throw new Error("fork has no parent capture start reference");
+    const branchStartNow = await readStartTime(sql, branch.port);
+    const continuityPassed =
+      branchRow.parentPgStartedAt === branchStartNow.epoch &&
+      branchRow.parentPgStartedAfter === branchRow.parentPgStartedAt &&
+      !!branchRow.parentPgStartedAt;
+    const continuity = {
+      parentStartBefore: branchRow.parentPgStartedText ?? branchRow.parentPgStartedAt,
+      parentStartAfter: branchRow.parentPgStartedAfterText ?? branchRow.parentPgStartedAfter ?? "unknown",
+      branchStart: branchStartNow.started,
+      method: "pg_postmaster_start_time() on the parent immediately before and after capture, and on the branch once it accepts SQL",
+      passed: continuityPassed,
+    };
+
     const baseChecks = buildChecks({
       target: branchFacts,
       writer: writerFacts,
       expectedTotal,
-      primaryPgStartedAt,
-      primaryPgStartedText,
+      referenceStartedAt: branchRow.parentPgStartedAt,
+      referenceStartedText: branchRow.parentPgStartedText ?? undefined,
+      referenceAvailable: true,
       isWriter: false,
       probe,
     });
@@ -239,6 +253,14 @@ async function main(): Promise<void> {
 
     const speedRatio = totalMs > 0 ? round1(baselineMs / totalMs) : 0;
     const extraChecks: EvidenceCheck[] = [
+      {
+        id: "continuity",
+        label: "Parent and branch Postgres start times are identical",
+        expected: `${continuity.parentStartBefore} before + after capture`,
+        actual: `before ${continuity.parentStartBefore} · after ${continuity.parentStartAfter} · branch ${continuity.branchStart}`,
+        pass: continuityPassed,
+        note: "measured against the parent's real start time at capture, not the provisioning-time value",
+      },
       {
         id: "ready",
         label: "Branch ready in under 5 s",
@@ -323,6 +345,7 @@ async function main(): Promise<void> {
       finishedAt: new Date().toISOString(),
       commit,
       pass,
+      continuity,
       fixture,
       environment: {
         region: aws?.region,
@@ -345,7 +368,7 @@ async function main(): Promise<void> {
       speedRatio,
       readyMs: totalMs,
       failedTx: failedWindow,
-      postmasterStart: primaryPgStartedText ?? primaryPgStartedAt,
+      postmasterStart: continuity.parentStartBefore,
       load: {
         concurrency: 8,
         committed: finalLoad.committed,

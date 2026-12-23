@@ -33,6 +33,13 @@ CREATE TABLE IF NOT EXISTS machines (
   ready_at TEXT,
   hibernated_at TEXT,
   promoted_at TEXT,
+  parent_pg_started_at TEXT,
+  parent_pg_started_text TEXT,
+  parent_pg_started_after TEXT,
+  parent_pg_started_after_text TEXT,
+  witness_pre_token TEXT,
+  witness_post_token TEXT,
+  witness_branch_token TEXT,
   CHECK (is_writer IN (0,1))
 );
 CREATE INDEX IF NOT EXISTS machines_parent_idx ON machines(parent_id);
@@ -59,9 +66,28 @@ CREATE TABLE IF NOT EXISTS sql_runs (
 CREATE INDEX IF NOT EXISTS sql_runs_machine_idx ON sql_runs(machine_id, id);
 `;
 
+const MACHINE_COLUMNS: Array<[string, string]> = [
+  ["parent_pg_started_at", "TEXT"],
+  ["parent_pg_started_text", "TEXT"],
+  ["parent_pg_started_after", "TEXT"],
+  ["parent_pg_started_after_text", "TEXT"],
+  ["witness_pre_token", "TEXT"],
+  ["witness_post_token", "TEXT"],
+  ["witness_branch_token", "TEXT"],
+];
+
+/** Idempotent column additions for databases created by earlier builds. */
+function migrate(db: DatabaseSync): void {
+  const have = new Set((db.prepare("PRAGMA table_info(machines)").all() as Array<{ name: string }>).map((r) => r.name));
+  for (const [name, type] of MACHINE_COLUMNS) {
+    if (!have.has(name)) db.exec(`ALTER TABLE machines ADD COLUMN ${name} ${type}`);
+  }
+}
+
 export function openDb(path: string): DatabaseSync {
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
   const db = new DatabaseSync(path);
   db.exec(SCHEMA);
+  migrate(db);
   return db;
 }

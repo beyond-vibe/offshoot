@@ -23,6 +23,7 @@ export const CHECKS = {
   ledgerTotal: "ledger-total",
   pairedRows: "paired-rows",
   noRestart: "no-restart",
+  restartHistory: "restart-history",
   pointInTime: "point-in-time",
   probe: "probe-isolation",
   primaryFailures: "primary-failures",

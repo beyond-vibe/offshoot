@@ -23,7 +23,15 @@ export function WriterStage(props: {
   const { state, machine, checks, checksLoading, checksError, onRunChecks, onFork, forkDisabledReason, onCopied } = props;
   const check = (id: string) => checks?.checks.find((c) => c.id === id);
   const ledger = check("ledger-total");
-  const noRestart = check("no-restart");
+  const restartHistory = check("restart-history");
+  const measuredStart = restartHistory?.actual ?? "unknown";
+  const historyLine = restartHistory
+    ? restartHistory.pass
+      ? `unchanged since provisioning (${restartHistory.expected})`
+      : `restarted since provisioning (was ${restartHistory.expected})`
+    : checksError
+      ? "start time unavailable — retry checks"
+      : "reading measured start…";
   const load = state.load;
   const loadRunning = !!load?.running;
 
@@ -72,8 +80,9 @@ export function WriterStage(props: {
         </div>
         <div className="instrument__cell">
           <span className="label label--stage">Postgres started</span>
-          <span className="instrument__value instrument__value--sm">{noRestart?.expected ?? machine.readyAt?.replace(/\.\d+Z$/, "Z") ?? "—"}</span>
-          <span className="instrument__sub mono">postmaster start time · never restarted</span>
+          <span className="instrument__value instrument__value--sm">{measuredStart}</span>
+          <span className="instrument__sub mono">postmaster start time · measured live</span>
+          <span className={`instrument__sub mono${restartHistory && !restartHistory.pass ? " instrument__sub--warn" : ""}`}>{historyLine}</span>
         </div>
       </section>
 
