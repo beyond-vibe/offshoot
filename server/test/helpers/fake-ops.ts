@@ -27,6 +27,7 @@ export class FakeOps implements VirtaxOps {
   points = new Map<string, VxPoint>();
   ports = new Map<string, VxPort>();
   removed: string[] = [];
+  portTargets = new Map<string, string>();
   private seq = 0;
 
   private check(when: string): void {
@@ -138,6 +139,7 @@ export class FakeOps implements VirtaxOps {
     this.calls.push(`pointPort:${portId}->${target.machineId}`);
     const p = this.ports.get(portId);
     if (!p) throw new Error(`no port ${portId}`);
+    this.portTargets.set(portId, target.machineId);
     return p;
   }
 
@@ -153,6 +155,12 @@ export class FakeOps implements VirtaxOps {
 
   async listPoints(): Promise<VxPoint[]> {
     return [...this.points.values()];
+  }
+
+  async getPoint(pointId: string): Promise<VxPoint> {
+    const p = this.points.get(pointId);
+    if (!p) throw new Error(`no point ${pointId}`);
+    return p;
   }
 
   async hibernate(machineId: string, _waitMs?: number): Promise<VxMachine> {

@@ -112,6 +112,7 @@ export interface VirtaxOps {
   releasePort(portId: string): Promise<void>;
   listPorts(): Promise<VxPort[]>;
   listPoints(): Promise<VxPoint[]>;
+  getPoint(pointId: string): Promise<VxPoint>;
   hibernate(machineId: string, waitMs?: number): Promise<VxMachine>;
   wake(machineId: string, waitMs?: number): Promise<VxMachine>;
   removeMachine(machineId: string): Promise<void>;
@@ -337,6 +338,10 @@ export function createVirtaxOps(client: SdkClient): VirtaxOps {
 
     async listPoints() {
       return wrap(async () => (await client.point.list()).map(mapPoint));
+    },
+
+    async getPoint(pointId) {
+      return wrap(async () => mapPoint(await client.point.get(pointId as never)));
     },
 
     async hibernate(machineId, waitMs = 60_000) {

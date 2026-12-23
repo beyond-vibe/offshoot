@@ -141,21 +141,25 @@ export function buildChecks(input: BuildChecksInput): Check[] {
     note: "pg_postmaster_start_time() equals the primary's first start time",
   });
 
-  if (!isWriter && writer) {
+  if (!isWriter) {
     let pass = false;
-    let note = "writer has not advanced yet";
-    try {
-      const ahead = BigInt(writer.max_transfer_id) - BigInt(target.max_transfer_id);
-      pass = ahead >= 0n;
-      note = ahead > 0n ? `writer is ${formatInt(ahead)} transfers ahead (writes after capture are absent)` : "writer has not advanced yet";
-    } catch {
-      pass = false;
-      note = "could not compare transfer boundaries";
+    let note = "writer facts unavailable";
+    let expected = "writer facts unavailable";
+    if (writer) {
+      try {
+        const ahead = BigInt(writer.max_transfer_id) - BigInt(target.max_transfer_id);
+        pass = ahead >= 0n;
+        expected = `<= writer max ${formatInt(writer.max_transfer_id)}`;
+        note = ahead > 0n ? `writer is ${formatInt(ahead)} transfers ahead (writes after capture are absent)` : "writer has not advanced yet";
+      } catch {
+        pass = false;
+        note = "could not compare transfer boundaries";
+      }
     }
     checks.push({
       id: CHECKS.pointInTime,
       label: "Branch is point-in-time",
-      expected: writer ? `<= writer max ${formatInt(writer.max_transfer_id)}` : "writer facts unavailable",
+      expected,
       actual: `branch max ${formatInt(target.max_transfer_id)}`,
       pass,
       note,

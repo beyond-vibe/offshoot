@@ -1,16 +1,11 @@
 import type { MachineRecord, State } from "../state.ts";
 import type { Config } from "../config.ts";
 import { OffshootError } from "../errors.ts";
-import type { SqlOps } from "../services/checks.ts";
-import type { Timings } from "../../../shared/src/types.ts";
-import {
-  MAX_BRANCHES,
-  NETWORK_BRANCHES,
-  PGDATA_MOUNT,
-  PG_PORT,
-} from "../../../shared/src/constants.ts";
-import type { VirtaxOps } from "./client.ts";
-import { primaryMachineName, newBranchId, branchMachineName, branchBootDiskName, branchDataDiskName, branchPointName, branchPortName } from "./names.ts";
+import { readFacts, buildChecks, type SqlOps } from "../services/checks.ts";
+import type { Check, ChecksResponse, Timings } from "../../../shared/src/types.ts";
+import { MAX_BRANCHES, NETWORK_BRANCHES, PGDATA_MOUNT, PG_PORT } from "../../../shared/src/constants.ts";
+import type { VirtaxOps, VxPoint } from "./client.ts";
+import { newBranchId, branchMachineName, branchPointName, primaryMachineName } from "./names.ts";
 
 export interface ForkDeps {
   ops: VirtaxOps;
@@ -28,30 +23,133 @@ export interface ForkOptions {
 }
 
 const ACTIVE_STATUSES = new Set(["creating", "running", "hibernated", "promoting"]);
-const nowIso = (deps: ForkDeps) => (deps.now ?? (() => new Date()))().toISOString();
+const nowIso = (deps: { now?: () => Date }) => (deps.now ?? (() => new Date()))().toISOString();
 const elapsed = (started: number) => Math.round(performance.now() - started);
+const shortSuffix = () => Math.random().toString(36).slice(2, 6);
+
+function asOffshootError(e: unknown): OffshootError {
+  if (e instanceof OffshootError) return e;
+  return new OffshootError("virtax-unknown", (e as Error)?.message ?? String(e), 502);
+}
 
 export function activeBranchCount(state: State): number {
   return state.listMachines().filter((m) => m.kind === "branch" && ACTIVE_STATUSES.has(m.status)).length;
 }
 
-export async function forkBranch(deps: ForkDeps, options: ForkOptions = {}): Promise<MachineRecord> {
+function mustMachine(state: State, id: string): MachineRecord {
+  const m = state.getMachine(id);
+  if (!m) throw new OffshootError("no-such-machine", `no machine ${id}`, 404);
+  return m;
+}
+
+function writerIdOf(state: State): string | undefined {
+  return state.getSetting("writer_machine_id") ?? state.getWriter()?.id;
+}
+
+function childrenOf(state: State, id: string): MachineRecord[] {
+  return state.listMachines().filter((m) => m.parentId === id);
+}
+
+function assertBranchNotWriter(state: State, m: MachineRecord, action: string): void {
+  if (m.kind !== "branch") throw new OffshootError("primary-protected", `the primary cannot ${action}`, 409);
+  if (m.isWriter || writerIdOf(state) === m.id) throw new OffshootError("writer-protected", `the writer cannot ${action}`, 409);
+}
+
+async function releaseResources(
+  ops: VirtaxOps,
+  row: Pick<MachineRecord, "machineId" | "portId" | "bootDiskId" | "dataDiskId" | "originPointId">,
+  options: { removeOriginPoint: boolean },
+): Promise<void> {
+  if (row.machineId) await ops.removeMachine(row.machineId).catch(() => {});
+  if (row.portId) await ops.releasePort(row.portId).catch(() => {});
+  if (row.bootDiskId) await ops.removeDisk(row.bootDiskId).catch(() => {});
+  if (row.dataDiskId) await ops.removeDisk(row.dataDiskId).catch(() => {});
+  if (options.removeOriginPoint && row.originPointId) await ops.removePoint(row.originPointId).catch(() => {});
+}
+
+async function materializeFromPoint(
+  deps: ForkDeps,
+  id: string,
+  point: VxPoint,
+  timings: Timings,
+  started: number,
+): Promise<MachineRecord> {
   const { ops, state, config, sql } = deps;
-  const parentId = options.parentId ?? state.getWriter()?.id ?? state.getSetting("writer_machine_id");
+  const name = branchMachineName(id);
+  const suffix = shortSuffix();
+
+  const frozenBoot = point.disks.boot;
+  const frozenData = point.disks.data;
+  if (!frozenBoot || !frozenData) {
+    throw new OffshootError("point-missing-disks", "captured point does not list both boot and data disks", 500);
+  }
+
+  // instant COW copies of both frozen disks
+  const copyStart = performance.now();
+  state.addEvent({ machineId: id, kind: "fork.copy.started" });
+  const [bootCopy, dataCopy] = await Promise.all([
+    ops.copyDisk(frozenBoot, `${name}-boot-${suffix}`),
+    ops.copyDisk(frozenData, `${name}-data-${suffix}`),
+  ]);
+  timings.copyMs = elapsed(copyStart);
+  state.updateMachine(id, { bootDiskId: bootCopy.id, dataDiskId: dataCopy.id });
+  state.addEvent({ machineId: id, kind: "fork.copy.done", data: { ms: timings.copyMs } });
+
+  // create the machine from the point on the isolated branch network, allocate a port, wait for it to run
+  const createStart = performance.now();
+  state.addEvent({ machineId: id, kind: "fork.create.started" });
+  const network = await ops.ensureNetwork(NETWORK_BRANCHES);
+  const machine = await ops.createMachineFromPoint({
+    name,
+    point,
+    bootDisk: bootCopy,
+    dataDisk: dataCopy,
+    dataMountAt: PGDATA_MOUNT,
+    network,
+  });
+  state.updateMachine(id, { machineId: machine.id, networkId: network.id });
+
+  const port = await ops.allocatePort({
+    range: config.portRange,
+    machineId: machine.id,
+    net: "eth0",
+    port: PG_PORT,
+    name: `${name}-port-${suffix}`,
+  });
+  state.updateMachine(id, { portId: port.id, port: port.port, address: port.address });
+
+  await ops.waitRunning(machine.id, 60_000);
+  timings.createMs = elapsed(createStart);
+  state.addEvent({ machineId: id, kind: "fork.create.done", data: { ms: timings.createMs, machineId: machine.id } });
+
+  // wait for Postgres to accept queries on the branch's own port
+  const readyStart = performance.now();
+  await sql.waitReady(port.port, 30_000);
+  timings.readyMs = elapsed(readyStart);
+  timings.totalMs = elapsed(started);
+
+  const updated = state.updateMachine(id, { status: "running", timings, readyAt: nowIso(deps), error: null });
+  state.addEvent({ machineId: id, kind: "fork.ready", data: { timings, machineId: machine.id, port: port.port } });
+  if (!updated) throw new OffshootError("state-error", "branch row disappeared", 500);
+  return updated;
+}
+
+export async function forkBranch(deps: ForkDeps, options: ForkOptions = {}): Promise<MachineRecord> {
+  const { ops, state, config } = deps;
+  const parentId = options.parentId ?? writerIdOf(state);
   if (!parentId) throw new OffshootError("no-primary", "No primary database yet. Run pnpm setup:primary first.", 409);
-  const parent = state.getMachine(parentId);
-  if (!parent) throw new OffshootError("no-such-machine", `no machine ${parentId}`, 404);
+  const parent = mustMachine(state, parentId);
   if (parent.status !== "running" || !parent.machineId) {
     throw new OffshootError("parent-not-running", `${parent.name} is ${parent.status}; fork from a running machine`, 409);
   }
-  if (activeBranchCount(state) >= Math.min(config.maxBranches, MAX_BRANCHES)) {
-    throw new OffshootError("branch-limit", `Branch limit ${Math.min(config.maxBranches, MAX_BRANCHES)} reached. Delete a branch first.`, 409);
+  const limit = Math.min(config.maxBranches, MAX_BRANCHES);
+  if (activeBranchCount(state) >= limit) {
+    throw new OffshootError("branch-limit", `Branch limit ${limit} reached. Delete a branch first.`, 409);
   }
 
   const id = options.id ?? newBranchId((candidate) => !!state.getMachine(candidate));
   if (state.getMachine(id)) throw new OffshootError("branch-exists", `machine id ${id} already exists`, 409);
   const name = branchMachineName(id);
-  const createdAt = nowIso(deps);
   state.insertMachine({
     id,
     kind: "branch",
@@ -59,101 +157,317 @@ export async function forkBranch(deps: ForkDeps, options: ForkOptions = {}): Pro
     label: options.label ?? null,
     parentId: parent.id,
     status: "creating",
-    createdAt,
+    createdAt: nowIso(deps),
   });
   state.addEvent({ machineId: id, kind: "fork.requested", data: { parentId: parent.id, label: options.label ?? null } });
 
   const started = performance.now();
   const timings: Timings = {};
-  let pointId: string | undefined;
-  let bootDiskId: string | undefined;
-  let dataDiskId: string | undefined;
-  let machineId: string | undefined;
-  let portId: string | undefined;
 
   try {
-    // 1. capture a point of the parent while it runs
     const capStart = performance.now();
     state.addEvent({ machineId: id, kind: "fork.capture.started", data: { parentId: parent.id } });
     const point = await ops.capture(parent.machineId, branchPointName(id));
-    pointId = point.id;
     timings.captureMs = elapsed(capStart);
     state.updateMachine(id, { originPointId: point.id });
     state.addEvent({ machineId: id, kind: "fork.capture.done", data: { pointId: point.id, ms: timings.captureMs } });
-
-    const frozenBoot = point.disks.boot;
-    const frozenData = point.disks.data;
-    if (!frozenBoot || !frozenData) {
-      throw new OffshootError("point-missing-disks", "captured point does not list both boot and data disks", 500);
-    }
-
-    // 2. instant COW copies of both frozen disks
-    const copyStart = performance.now();
-    state.addEvent({ machineId: id, kind: "fork.copy.started" });
-    const [bootCopy, dataCopy] = await Promise.all([
-      ops.copyDisk(frozenBoot, branchBootDiskName(id)),
-      ops.copyDisk(frozenData, branchDataDiskName(id)),
-    ]);
-    bootDiskId = bootCopy.id;
-    dataDiskId = dataCopy.id;
-    timings.copyMs = elapsed(copyStart);
-    state.updateMachine(id, { bootDiskId, dataDiskId });
-    state.addEvent({ machineId: id, kind: "fork.copy.done", data: { ms: timings.copyMs } });
-
-    // 3. create the branch machine from the point on the isolated branch network, start it, allocate its port
-    const createStart = performance.now();
-    state.addEvent({ machineId: id, kind: "fork.create.started" });
-    const network = await ops.ensureNetwork(NETWORK_BRANCHES);
-    const machine = await ops.createMachineFromPoint({
-      name,
-      point,
-      bootDisk: bootCopy,
-      dataDisk: dataCopy,
-      dataMountAt: PGDATA_MOUNT,
-      network,
-    });
-    machineId = machine.id;
-    state.updateMachine(id, { machineId: machine.id, networkId: network.id });
-
-    const port = await ops.allocatePort({
-      range: config.portRange,
-      machineId: machine.id,
-      net: "eth0",
-      port: PG_PORT,
-      name: branchPortName(id),
-    });
-    portId = port.id;
-    state.updateMachine(id, { portId: port.id, port: port.port, address: port.address });
-
-    await ops.waitRunning(machine.id, 60_000);
-    timings.createMs = elapsed(createStart);
-    state.addEvent({ machineId: id, kind: "fork.create.done", data: { ms: timings.createMs, machineId: machine.id } });
-
-    // 4. wait for Postgres to accept queries on the branch's own port
-    const readyStart = performance.now();
-    await sql.waitReady(port.port, 30_000);
-    timings.readyMs = elapsed(readyStart);
-    timings.totalMs = elapsed(started);
-
-    const updated = state.updateMachine(id, {
-      status: "running",
-      timings,
-      readyAt: nowIso(deps),
-      error: null,
-    });
-    state.addEvent({ machineId: id, kind: "fork.ready", data: { timings, machineId: machine.id, port: port.port } });
-    if (!updated) throw new OffshootError("state-error", "branch row disappeared", 500);
-    return updated;
+    return await materializeFromPoint(deps, id, point, timings, started);
   } catch (e) {
-    const err = e instanceof OffshootError ? e : new OffshootError("virtax-unknown", (e as Error)?.message ?? String(e), 502);
+    const err = asOffshootError(e);
     state.updateMachine(id, { status: "failed", error: `${err.code}: ${err.message}`.slice(0, 1000), timings });
     state.addEvent({ machineId: id, kind: "fork.failed", data: { code: err.code, message: err.message } });
-    // best-effort compensation; the parent is never touched
-    if (machineId) await ops.removeMachine(machineId).catch(() => {});
-    if (portId) await ops.releasePort(portId).catch(() => {});
-    if (pointId) await ops.removePoint(pointId).catch(() => {});
-    if (bootDiskId) await ops.removeDisk(bootDiskId).catch(() => {});
-    if (dataDiskId) await ops.removeDisk(dataDiskId).catch(() => {});
+    const row = state.getMachine(id);
+    if (row) await releaseResources(ops, row, { removeOriginPoint: true });
     throw err;
   }
 }
+
+export async function hibernateBranch(deps: ForkDeps, id: string): Promise<MachineRecord> {
+  const { ops, state } = deps;
+  const m = mustMachine(state, id);
+  assertBranchNotWriter(state, m, "hibernate");
+  if (m.status === "hibernated") return m;
+  if (m.status !== "running" || !m.machineId) {
+    throw new OffshootError("wrong-state", `${m.name} is ${m.status}; only a running branch can hibernate`, 409);
+  }
+  state.addEvent({ machineId: id, kind: "branch.hibernate.started" });
+  try {
+    await ops.hibernate(m.machineId, 60_000);
+    const updated = state.updateMachine(id, { status: "hibernated", hibernatedAt: nowIso(deps), error: null });
+    state.addEvent({ machineId: id, kind: "branch.hibernated" });
+    return updated!;
+  } catch (e) {
+    const err = asOffshootError(e);
+    state.updateMachine(id, { error: `${err.code}: ${err.message}`.slice(0, 1000) });
+    state.addEvent({ machineId: id, kind: "branch.hibernate.failed", data: { code: err.code, message: err.message } });
+    throw err;
+  }
+}
+
+export async function wakeBranch(deps: ForkDeps, id: string): Promise<MachineRecord> {
+  const { ops, state, sql } = deps;
+  const m = mustMachine(state, id);
+  if (m.kind !== "branch") throw new OffshootError("primary-protected", "the primary is not hibernated", 409);
+  if (m.status === "running") return m;
+  if (m.status !== "hibernated" || !m.machineId || !m.port) {
+    throw new OffshootError("wrong-state", `${m.name} is ${m.status}; only a hibernated branch can wake`, 409);
+  }
+  state.addEvent({ machineId: id, kind: "branch.wake.started" });
+  try {
+    await ops.wake(m.machineId, 60_000);
+    await sql.waitReady(m.port, 30_000);
+    const updated = state.updateMachine(id, { status: "running", error: null });
+    state.addEvent({ machineId: id, kind: "branch.woken" });
+    return updated!;
+  } catch (e) {
+    const err = asOffshootError(e);
+    state.updateMachine(id, { error: `${err.code}: ${err.message}`.slice(0, 1000) });
+    state.addEvent({ machineId: id, kind: "branch.wake.failed", data: { code: err.code, message: err.message } });
+    throw err;
+  }
+}
+
+export interface PromoteResult {
+  machine: MachineRecord;
+  writerId: string;
+  previousWriter: MachineRecord;
+}
+
+export async function promoteBranch(deps: ForkDeps, id: string): Promise<PromoteResult> {
+  const { ops, state, config, sql } = deps;
+  const target = mustMachine(state, id);
+  const oldWriterId = writerIdOf(state);
+  if (target.isWriter || oldWriterId === target.id) throw new OffshootError("already-writer", `${target.name} is already the writer`, 409);
+  if (target.status !== "running" || !target.machineId || !target.port) {
+    throw new OffshootError("wrong-state", `${target.name} is ${target.status}; only a running branch can be promoted`, 409);
+  }
+  if (!oldWriterId) throw new OffshootError("no-primary", "no writer is recorded", 409);
+  const oldWriter = mustMachine(state, oldWriterId);
+  if (oldWriter.status !== "running" || !oldWriter.machineId) {
+    throw new OffshootError("writer-not-running", `the current writer ${oldWriter.name} is ${oldWriter.status}`, 409);
+  }
+  const writerPortId = state.getSetting("writer_port_id");
+  if (!writerPortId) throw new OffshootError("invalid-state", "writer_port_id setting is missing", 500);
+
+  state.addEvent({ machineId: target.id, kind: "promote.started", data: { previousWriterId: oldWriter.id, writerPortId } });
+  state.updateMachine(target.id, { status: "promoting", error: null });
+
+  let freshPort: Awaited<ReturnType<VirtaxOps["allocatePort"]>> | undefined;
+  let pointed = false;
+  try {
+    // 1. give the old writer its own port so it stays reachable as a branch
+    freshPort = await ops.allocatePort({
+      range: config.portRange,
+      machineId: oldWriter.machineId,
+      net: "eth0",
+      port: PG_PORT,
+      name: `${branchMachineName(target.id)}-demoted`,
+    });
+    await sql.waitReady(freshPort.port, 15_000);
+
+    // 2. point the stable writer port at the promoted branch
+    await ops.pointPort(writerPortId, { machineId: target.machineId, net: "eth0", port: PG_PORT });
+    pointed = true;
+
+    // 3. verify Postgres answers through the stable writer port
+    const writerPortNumber = Number(state.getSetting("writer_port"));
+    if (!writerPortNumber) throw new OffshootError("invalid-state", "writer_port setting is missing", 500);
+    await sql.waitReady(writerPortNumber, 15_000);
+  } catch (e) {
+    const err = asOffshootError(e);
+    if (pointed && oldWriter.machineId) {
+      await ops.pointPort(writerPortId, { machineId: oldWriter.machineId, net: "eth0", port: PG_PORT }).catch(() => {});
+    }
+    if (freshPort) await ops.releasePort(freshPort.id).catch(() => {});
+    state.updateMachine(target.id, { status: "running", error: `${err.code}: ${err.message}`.slice(0, 1000) });
+    state.addEvent({ machineId: target.id, kind: "promote.failed", data: { code: err.code, message: err.message } });
+    throw err;
+  }
+
+  const previousOwnPortId = oldWriter.portId;
+  state.updateMachine(oldWriter.id, {
+    isWriter: false,
+    portId: freshPort.id,
+    port: freshPort.port,
+    address: freshPort.address,
+  });
+  const updatedTarget = state.updateMachine(target.id, {
+    isWriter: true,
+    status: "running",
+    promotedAt: nowIso(deps),
+    error: null,
+  })!;
+  state.setWriter(target.id);
+  state.setSetting("writer_machine_id", target.id);
+  state.addEvent({
+    machineId: target.id,
+    kind: "machine.promoted",
+    data: { writerId: target.id, previousWriterId: oldWriter.id, writerPortId, oldWriterPort: freshPort.port },
+  });
+  if (previousOwnPortId && previousOwnPortId !== writerPortId) {
+    await ops.releasePort(previousOwnPortId).catch(() => {});
+  }
+  const updatedOld = state.getMachine(oldWriter.id)!;
+  return { machine: updatedTarget, writerId: target.id, previousWriter: updatedOld };
+}
+
+export async function resetBranch(deps: ForkDeps, id: string): Promise<MachineRecord> {
+  const { ops, state } = deps;
+  let m = mustMachine(state, id);
+  assertBranchNotWriter(state, m, "reset");
+  if (m.status === "creating" || m.status === "promoting" || m.status === "deleting") {
+    throw new OffshootError("wrong-state", `${m.name} is ${m.status}; wait for the current operation to finish`, 409);
+  }
+  const kids = childrenOf(state, id);
+  if (kids.length > 0) {
+    throw new OffshootError("has-children", `${m.name} has branches forked from it (${kids.map((k) => k.id).join(", ")}); delete them first`, 409);
+  }
+  const originPointId = m.originPointId;
+  if (!originPointId) throw new OffshootError("no-origin-point", `${m.name} has no origin point to reset from`, 409);
+
+  state.addEvent({ machineId: id, kind: "branch.reset.started", data: { originPointId } });
+  try {
+    await releaseResources(ops, m, { removeOriginPoint: false });
+    m = state.updateMachine(id, {
+      status: "creating",
+      machineId: null,
+      bootDiskId: null,
+      dataDiskId: null,
+      networkId: null,
+      portId: null,
+      port: null,
+      address: null,
+      timings: null,
+      error: null,
+      readyAt: null,
+      hibernatedAt: null,
+    })!;
+
+    const point = await ops.getPoint(originPointId);
+    if (!point.ready) throw new OffshootError("point-not-ready", `origin point ${point.id} is not ready`, 409);
+    const started = performance.now();
+    const timings: Timings = { captureMs: 0 };
+    const updated = await materializeFromPoint(deps, id, point, timings, started);
+    state.addEvent({ machineId: id, kind: "branch.reset", data: { originPointId: point.id, timings } });
+    return updated;
+  } catch (e) {
+    const err = asOffshootError(e);
+    const row = state.updateMachine(id, { status: "failed", error: `${err.code}: ${err.message}`.slice(0, 1000) });
+    state.addEvent({ machineId: id, kind: "branch.reset.failed", data: { code: err.code, message: err.message } });
+    if (row) await releaseResources(ops, row, { removeOriginPoint: false });
+    throw err;
+  }
+}
+
+export async function deleteBranch(deps: ForkDeps, id: string): Promise<void> {
+  const { ops, state } = deps;
+  const m = mustMachine(state, id);
+  assertBranchNotWriter(state, m, "be deleted");
+  if (m.status === "creating" || m.status === "promoting" || m.status === "deleting") {
+    throw new OffshootError("wrong-state", `${m.name} is ${m.status}; wait for the current operation to finish`, 409);
+  }
+  const kids = childrenOf(state, id);
+  if (kids.length > 0) {
+    throw new OffshootError("has-children", `${m.name} has branches forked from it (${kids.map((k) => k.id).join(", ")}); delete them first`, 409);
+  }
+  state.updateMachine(id, { status: "deleting" });
+  state.addEvent({ machineId: id, kind: "branch.delete.started" });
+  try {
+    await releaseResources(ops, m, { removeOriginPoint: true });
+    state.deleteMachine(id);
+    state.addEvent({ machineId: id, kind: "branch.deleted" });
+  } catch (e) {
+    const err = asOffshootError(e);
+    state.updateMachine(id, { status: "failed", error: `${err.code}: ${err.message}`.slice(0, 1000) });
+    state.addEvent({ machineId: id, kind: "branch.delete.failed", data: { code: err.code, message: err.message } });
+    throw err;
+  }
+}
+
+export interface ReconcileResult {
+  checked: number;
+  markedFailed: number;
+}
+
+export async function reconcile(deps: Pick<ForkDeps, "ops" | "state">): Promise<ReconcileResult> {
+  const { ops, state } = deps;
+  const [machines, ports] = await Promise.all([ops.listMachines(), ops.listPorts()]);
+  const machineById = new Map(machines.map((m) => [m.id, m]));
+  const portById = new Map(ports.map((p) => [p.id, p]));
+  let checked = 0;
+  let markedFailed = 0;
+  for (const row of state.listMachines()) {
+    if (!row.machineId) continue;
+    checked++;
+    if (row.status === "failed" || row.status === "deleting") continue;
+    const live = machineById.get(row.machineId);
+    if (!live) {
+      state.updateMachine(row.id, { status: "failed", error: `reconcile.missing: machine ${row.machineId} is not on the cluster` });
+      state.addEvent({ machineId: row.id, kind: "reconcile.missing", data: { machineId: row.machineId } });
+      markedFailed++;
+      continue;
+    }
+    if (row.portId && !portById.has(row.portId)) {
+      state.updateMachine(row.id, { status: "failed", error: `reconcile.missing-port: port ${row.portId} is not on the cluster` });
+      state.addEvent({ machineId: row.id, kind: "reconcile.missing-port", data: { portId: row.portId } });
+      markedFailed++;
+      continue;
+    }
+    if (row.status === "running" && live.phase === "hibernated") {
+      state.updateMachine(row.id, { status: "hibernated" });
+    } else if (row.status === "hibernated" && live.phase === "running") {
+      state.updateMachine(row.id, { status: "running" });
+    }
+  }
+  return { checked, markedFailed };
+}
+
+export async function runChecks(deps: ForkDeps, id: string): Promise<ChecksResponse> {
+  const { state, sql } = deps;
+  const target = mustMachine(state, id);
+  if (target.status !== "running" || !target.port || !target.machineId) {
+    throw new OffshootError("not-running", `${target.name} is ${target.status}; checks need a running Postgres`, 409);
+  }
+  const expectedTotal = state.getSetting("expected_total");
+  if (!expectedTotal) {
+    throw new OffshootError("not-seeded", "the primary has not been seeded yet; run pnpm setup:primary", 409);
+  }
+  const primaryPgStartedAt = state.getSetting("primary_pg_started_at");
+  if (!primaryPgStartedAt) throw new OffshootError("invalid-state", "primary_pg_started_at setting is missing", 500);
+
+  const isWriter = target.isWriter || writerIdOf(state) === target.id;
+  const facts = await readFacts(sql, target.port);
+
+  let writerFacts = null;
+  let probe: { onBranch: boolean; onWriter: boolean } | undefined;
+  if (!isWriter) {
+    const writerRow = state.getMachine(writerIdOf(state) ?? "");
+    if (writerRow && writerRow.status === "running" && writerRow.port && writerRow.id !== target.id) {
+      try {
+        writerFacts = await readFacts(sql, writerRow.port);
+        const [branchProbe] = await sql.query<{ present: boolean }>(target.port, "SELECT to_regclass('branch_probe') IS NOT NULL AS present");
+        if (branchProbe?.present) {
+          const [writerProbe] = await sql.query<{ present: boolean }>(writerRow.port, "SELECT to_regclass('branch_probe') IS NOT NULL AS present");
+          probe = { onBranch: true, onWriter: !!writerProbe?.present };
+        }
+      } catch {
+        writerFacts = null;
+        probe = undefined;
+      }
+    }
+  }
+
+  const checks: Check[] = buildChecks({
+    target: facts,
+    writer: writerFacts,
+    expectedTotal,
+    primaryPgStartedAt,
+    primaryPgStartedText: state.getSetting("primary_pg_started_text"),
+    isWriter,
+    probe,
+  });
+  return { machineId: id, at: new Date().toISOString(), checks };
+}
+
+/** Used only by scripts/tests that need the primary name. */
+export { primaryMachineName };
