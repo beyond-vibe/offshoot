@@ -1,0 +1,177 @@
+import { Client } from "pg";
+import type { Check } from "../../../shared/src/types.ts";
+import { CHECKS } from "../../../shared/src/constants.ts";
+
+export interface SqlOps {
+  /** Resolves when Postgres on this public port accepts a `SELECT 1`, or rejects after timeoutMs. */
+  waitReady(port: number, timeoutMs: number): Promise<void>;
+  query<T extends Record<string, unknown> = Record<string, unknown>>(port: number, sql: string, params?: unknown[], timeoutMs?: number): Promise<T[]>;
+}
+
+export interface PgOpsOptions {
+  host: string;
+  user: string;
+  password: string;
+  database: string;
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+export function createPgOps(options: PgOpsOptions): SqlOps {
+  const client = (timeoutMs?: number) =>
+    new Client({
+      host: options.host,
+      user: options.user,
+      password: options.password,
+      database: options.database,
+      connectionTimeoutMillis: Math.min(timeoutMs ?? 3000, 3000),
+      query_timeout: timeoutMs ?? 15_000,
+    });
+
+  return {
+    async waitReady(port: number, timeoutMs: number): Promise<void> {
+      const deadline = Date.now() + timeoutMs;
+      let last = "";
+      for (;;) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) throw new Error(`Postgres on ${options.host}:${port} did not accept queries within ${timeoutMs} ms (${last})`);
+        const c = client(Math.min(remaining, 1500));
+        try {
+          await c.connect();
+          await c.query("SELECT 1");
+          await c.end().catch(() => {});
+          return;
+        } catch (e) {
+          last = (e as Error).message;
+          await c.end().catch(() => {});
+          if (Date.now() >= deadline) throw new Error(`Postgres on ${options.host}:${port} did not accept queries within ${timeoutMs} ms (${last})`);
+          await sleep(120);
+        }
+      }
+    },
+    async query<T extends Record<string, unknown>>(port: number, sql: string, params: unknown[] = [], timeoutMs?: number): Promise<T[]> {
+      const c = client(timeoutMs);
+      try {
+        await c.connect();
+        const res = await c.query(sql, params as never[]);
+        return res.rows as T[];
+      } finally {
+        await c.end().catch(() => {});
+      }
+    },
+  };
+}
+
+export const FACTS_SQL = `
+SELECT
+  extract(epoch from pg_postmaster_start_time())::bigint::text AS epoch,
+  to_char(pg_postmaster_start_time() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS started,
+  COALESCE((SELECT SUM(balance) FROM accounts), 0)::bigint::text AS total,
+  (SELECT COUNT(*) FROM accounts)::int AS accounts,
+  (SELECT COUNT(*) FROM transfers)::text AS transfers,
+  (SELECT COUNT(*) FROM events)::text AS events,
+  COALESCE((SELECT MAX(id) FROM transfers), 0)::text AS max_transfer_id,
+  (SELECT COUNT(*) FROM transfers t LEFT JOIN events e ON e.transfer_id = t.id WHERE e.id IS NULL)::text AS orphans
+`;
+
+export type DbFacts = {
+  epoch: string;
+  started: string;
+  total: string;
+  accounts: number;
+  transfers: string;
+  events: string;
+  max_transfer_id: string;
+  orphans: string;
+};
+
+export async function readFacts(sql: SqlOps, port: number): Promise<DbFacts> {
+  const rows = await sql.query<DbFacts>(port, FACTS_SQL);
+  const row = rows[0];
+  if (!row) throw new Error("no facts returned from Postgres");
+  return row;
+}
+
+export function formatInt(value: string | number | bigint): string {
+  const s = String(value);
+  if (!/^-?\d+$/.test(s)) return s;
+  return s.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}
+
+export interface BuildChecksInput {
+  target: DbFacts;
+  writer: DbFacts | null;
+  expectedTotal: string;
+  primaryPgStartedAt: string;
+  primaryPgStartedText?: string;
+  isWriter: boolean;
+  /** Present when the branch probe table exists: whether the writer also has it. */
+  probe?: { onBranch: boolean; onWriter: boolean };
+}
+
+export function buildChecks(input: BuildChecksInput): Check[] {
+  const { target, writer, expectedTotal, primaryPgStartedAt, isWriter } = input;
+  const checks: Check[] = [];
+
+  checks.push({
+    id: CHECKS.ledgerTotal,
+    label: "Ledger total holds",
+    expected: formatInt(expectedTotal),
+    actual: formatInt(target.total),
+    pass: target.total === expectedTotal,
+    note: "SUM(accounts.balance) equals the seeded ledger total",
+  });
+
+  const paired = target.orphans === "0" && BigInt(target.events) >= BigInt(target.transfers);
+  checks.push({
+    id: CHECKS.pairedRows,
+    label: "Transfers and events paired",
+    expected: "0 unmatched transfers",
+    actual: `${target.orphans} unmatched`,
+    pass: paired,
+    note: `${formatInt(target.transfers)} transfers, ${formatInt(target.events)} events`,
+  });
+
+  checks.push({
+    id: CHECKS.noRestart,
+    label: "Postgres never restarted",
+    expected: input.primaryPgStartedText ?? primaryPgStartedAt,
+    actual: target.started,
+    pass: !!primaryPgStartedAt && target.epoch === primaryPgStartedAt,
+    note: "pg_postmaster_start_time() equals the primary's first start time",
+  });
+
+  if (!isWriter && writer) {
+    let pass = false;
+    let note = "writer has not advanced yet";
+    try {
+      const ahead = BigInt(writer.max_transfer_id) - BigInt(target.max_transfer_id);
+      pass = ahead >= 0n;
+      note = ahead > 0n ? `writer is ${formatInt(ahead)} transfers ahead (writes after capture are absent)` : "writer has not advanced yet";
+    } catch {
+      pass = false;
+      note = "could not compare transfer boundaries";
+    }
+    checks.push({
+      id: CHECKS.pointInTime,
+      label: "Branch is point-in-time",
+      expected: writer ? `<= writer max ${formatInt(writer.max_transfer_id)}` : "writer facts unavailable",
+      actual: `branch max ${formatInt(target.max_transfer_id)}`,
+      pass,
+      note,
+    });
+  }
+
+  if (input.probe?.onBranch) {
+    checks.push({
+      id: CHECKS.probe,
+      label: "Branch writes stay on the branch",
+      expected: "branch_probe absent on writer",
+      actual: input.probe.onWriter ? "present on writer" : "absent on writer",
+      pass: !input.probe.onWriter,
+      note: "a table created on the branch is visible only there",
+    });
+  }
+
+  return checks;
+}
