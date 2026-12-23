@@ -1,49 +1,49 @@
-import { execFileSync } from "node:child_process";
-import Fastify from "fastify";
-import { loadConfig, loadDotEnv, ROOT } from "./config.ts";
+import { loadConfig, loadDotEnv, readSecrets } from "./config.ts";
 import { openDb } from "./db.ts";
 import { State } from "./state.ts";
-
-export function gitCommit(): string {
-  if (process.env.OFFSHOOT_COMMIT) return process.env.OFFSHOOT_COMMIT;
-  try {
-    return execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: ROOT, encoding: "utf8" }).trim();
-  } catch {
-    return "unknown";
-  }
-}
+import { Mutex } from "./mutex.ts";
+import { buildApp } from "./app.ts";
+import { connectVirtax, createVirtaxOps, type VirtaxOps } from "./virtax/client.ts";
+import { createPgOps } from "./services/checks.ts";
+import { reconcile } from "./virtax/branches.ts";
 
 async function main(): Promise<void> {
   loadDotEnv();
   const config = loadConfig();
   const db = openDb(config.dbPath);
   const state = new State(db);
-  const app = Fastify({ logger: { level: process.env.OFFSHOOT_LOG_LEVEL ?? "info" } });
+  const mutex = new Mutex();
 
-  app.get("/api/health", async () => ({
-    ok: true,
-    version: "0.1.0",
-    commit: gitCommit(),
-    virtaxConfigured: config.virtaxConfigured,
-    cluster: config.virtaxApi ? config.virtaxApi.replace(/\d+\.\d+\.\d+\.\d+/, "<host>") : null,
-  }));
+  let ops: VirtaxOps | null = null;
+  if (config.virtaxConfigured) {
+    try {
+      const client = await connectVirtax({ endpoint: config.virtaxApi, apiKey: config.virtaxApiKey });
+      ops = createVirtaxOps(client);
+    } catch (e) {
+      console.error(`offshoot: virtax cluster unreachable at startup: ${(e as Error).message}`);
+      ops = null;
+    }
+  }
 
-  app.setErrorHandler((err: unknown, _req, reply) => {
-    const e = err as { statusCode?: number; code?: string; message?: string };
-    const status = typeof e.statusCode === "number" ? e.statusCode : 500;
-    if (status >= 500) app.log.error({ code: e.code }, "request failed");
-    void reply.status(status).send({
-      error: {
-        code: e.code ?? "internal",
-        message: status >= 500 ? "internal error" : (e.message ?? "bad request"),
-      },
-    });
-  });
+  const password = readSecrets(config).pgPassword;
+  const sql = config.publicHost && password ? createPgOps({ host: config.publicHost, user: config.pgUser, password, database: config.pgDb }) : null;
+
+  if (ops) {
+    try {
+      const res = await reconcile({ ops, state });
+      console.error(`offshoot: reconcile checked ${res.checked} machine(s), marked ${res.markedFailed} failed`);
+    } catch (e) {
+      console.error(`offshoot: reconcile at startup failed: ${(e as Error).message}`);
+    }
+  }
+
+  const app = buildApp({ config, state, ops, sql, mutex });
 
   const close = async () => {
     try {
       await app.close();
     } finally {
+      if (ops) await ops.close();
       state.close();
     }
   };
@@ -51,12 +51,10 @@ async function main(): Promise<void> {
   process.once("SIGTERM", () => void close().then(() => process.exit(0)));
 
   await app.listen({ host: config.host, port: config.port });
-  app.log.info({ host: config.host, port: config.port, dataDir: config.dataDir }, "offshoot controller listening");
+  app.log.info({ host: config.host, port: config.port, dataDir: config.dataDir, virtax: !!ops, postgres: !!sql }, "offshoot controller listening");
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
-  main().catch((e) => {
-    console.error(`offshoot: ${(e as Error).message}`);
-    process.exit(1);
-  });
-}
+main().catch((e) => {
+  console.error(`offshoot: ${(e as Error).message}`);
+  process.exit(1);
+});

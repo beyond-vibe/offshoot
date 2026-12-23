@@ -1,4 +1,4 @@
-import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { Pool } from "pg";
 import type { LoadStats } from "../../../shared/src/types.ts";
@@ -158,4 +158,20 @@ export function startLoad(options: LoadOptions): LoadHandle {
     done,
     stats: () => finished ?? lastSnapshot,
   };
+}
+
+/** Reads .offshoot/load-stats.json if present; marks a stale "running" file as stopped. */
+export function readLoadStats(path: string): LoadStats | null {
+  if (!existsSync(path)) return null;
+  try {
+    const stats = JSON.parse(readFileSync(path, "utf8")) as LoadStats;
+    if (typeof stats.committed !== "number" || typeof stats.failed !== "number" || typeof stats.startedAt !== "string") return null;
+    if (stats.running) {
+      const updated = Date.parse(stats.updatedAt);
+      if (!Number.isFinite(updated) || Date.now() - updated > 10_000) stats.running = false;
+    }
+    return stats;
+  } catch {
+    return null;
+  }
 }

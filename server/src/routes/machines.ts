@@ -1,0 +1,114 @@
+import type { FastifyInstance } from "fastify";
+import { requireReady, type AppDeps, type ReadyDeps } from "../app.ts";
+import { OffshootError } from "../errors.ts";
+import { parseWith } from "../http.ts";
+import { machineIdParam, sqlRequest } from "../../../shared/src/schemas.ts";
+import {
+  assertResettable,
+  deleteBranch,
+  hibernateBranch,
+  promoteBranch,
+  resetBranch,
+  runChecks,
+  wakeBranch,
+} from "../virtax/branches.ts";
+
+const FORBIDDEN_SQL = /^\s*(begin|commit|rollback|savepoint|release|start\s+transaction|alter\s+system|copy|create\s+database|drop\s+database)\b/i;
+
+function normalizeSql(sql: string): string {
+  const trimmed = sql.trim().replace(/;+\s*$/, "").trim();
+  if (!trimmed) throw new OffshootError("bad-request", "SQL is empty", 400);
+  if (trimmed.includes(";")) throw new OffshootError("multi-statement", "Run one SQL statement at a time.", 400);
+  if (FORBIDDEN_SQL.test(trimmed)) throw new OffshootError("forbidden-sql", "Transaction control, COPY and ALTER SYSTEM are not allowed in the console.", 400);
+  return trimmed;
+}
+
+function writerId(state: AppDeps["state"]): string | undefined {
+  return state.getSetting("writer_machine_id") ?? state.getWriter()?.id;
+}
+
+function forkDeps(ready: ReadyDeps) {
+  return { ops: ready.ops, state: ready.state, config: ready.config, sql: ready.sql };
+}
+
+export function registerMachineRoutes(app: FastifyInstance, deps: AppDeps): void {
+  app.get("/api/machines/:id/checks", async (request) => {
+    const ready = requireReady(deps);
+    const { id } = parseWith(machineIdParam, request.params);
+    return runChecks(forkDeps(ready), id);
+  });
+
+  app.post("/api/machines/:id/sql", async (request) => {
+    const ready = requireReady(deps);
+    const { id } = parseWith(machineIdParam, request.params);
+    const body = parseWith(sqlRequest, request.body ?? {});
+    const state = ready.state;
+    const m = state.getMachine(id);
+    if (!m) throw new OffshootError("no-such-machine", `no machine ${id}`, 404);
+    if (m.isWriter || writerId(state) === id) {
+      throw new OffshootError("read-only-primary", "SQL runs on branches only. The writer stays read-only here.", 403);
+    }
+    if (m.status !== "running" || !m.port) {
+      throw new OffshootError("not-running", `${m.name} is ${m.status}; wake it before running SQL.`, 409);
+    }
+    const text = normalizeSql(body.sql);
+    const started = performance.now();
+    try {
+      const res = await ready.sql.run(m.port, text, 10_000);
+      const durationMs = Math.round(performance.now() - started);
+      state.addSqlRun({ machineId: id, sql: text, durationMs, rowCount: res.rowCount, ok: true });
+      state.addEvent({ machineId: id, kind: "sql.ran", data: { durationMs, rowCount: res.rowCount, command: res.command } });
+      return {
+        command: res.command,
+        columns: res.columns,
+        rows: res.rows.slice(0, 200),
+        rowCount: res.rowCount,
+        durationMs,
+      };
+    } catch (e) {
+      const durationMs = Math.round(performance.now() - started);
+      const message = (e as Error).message || "SQL failed";
+      state.addSqlRun({ machineId: id, sql: text, durationMs, rowCount: null, ok: false, error: message.slice(0, 500) });
+      state.addEvent({ machineId: id, kind: "sql.failed", data: { durationMs, code: (e as { code?: string }).code } });
+      throw new OffshootError("sql-error", message, 400);
+    }
+  });
+
+  app.post("/api/machines/:id/hibernate", async (request) => {
+    const ready = requireReady(deps);
+    const { id } = parseWith(machineIdParam, request.params);
+    return deps.mutex.run(() => hibernateBranch(forkDeps(ready), id));
+  });
+
+  app.post("/api/machines/:id/wake", async (request) => {
+    const ready = requireReady(deps);
+    const { id } = parseWith(machineIdParam, request.params);
+    return deps.mutex.run(() => wakeBranch(forkDeps(ready), id));
+  });
+
+  app.post("/api/machines/:id/promote", async (request) => {
+    const ready = requireReady(deps);
+    const { id } = parseWith(machineIdParam, request.params);
+    return deps.mutex.run(() => promoteBranch(forkDeps(ready), id));
+  });
+
+  app.post("/api/machines/:id/reset", async (request, reply) => {
+    const ready = requireReady(deps);
+    const { id } = parseWith(machineIdParam, request.params);
+    if (deps.mutex.isBusy()) throw new OffshootError("busy", "a branch operation is already running", 409);
+    assertResettable(ready.state, id);
+    void deps.mutex
+      .run(() => resetBranch(forkDeps(ready), id))
+      .catch((e: unknown) => {
+        app.log.warn({ code: (e as { code?: string }).code ?? "reset-failed" }, "background reset failed");
+      });
+    return reply.status(202).send({ id });
+  });
+
+  app.delete("/api/machines/:id", async (request, reply) => {
+    const ready = requireReady(deps);
+    const { id } = parseWith(machineIdParam, request.params);
+    await deps.mutex.run(() => deleteBranch(forkDeps(ready), id));
+    return reply.status(204).send();
+  });
+}

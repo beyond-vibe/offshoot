@@ -120,6 +120,7 @@ describe("promote", () => {
         if (failWriterPort === port) throw new Error("no answer through writer port");
       },
       query: base.query,
+      run: base.run,
     };
     const { state, ops, deps } = await primed();
     deps.sql = sql;
@@ -216,6 +217,7 @@ describe("reconcile and checks", () => {
         if (!f) throw new Error("no facts for port " + port);
         return [f] as unknown as T[];
       },
+      run: async () => ({ command: "SELECT", columns: [], rows: [], rowCount: 0 }),
     };
     const { state, deps: baseDeps } = await primed();
     const b = await forkBranch(baseDeps, { id: "b-dddd" });
@@ -235,6 +237,7 @@ describe("reconcile and checks", () => {
       waitReady: async () => {},
       query: async <T extends Record<string, unknown>>(): Promise<T[]> =>
         [facts({ epoch: "1700009999", started: "2026-12-24T00:16:39Z" })] as unknown as T[],
+      run: async () => ({ command: "SELECT", columns: [], rows: [], rowCount: 0 }),
     };
     const { deps: baseDeps } = await primed();
     await forkBranch(baseDeps, { id: "b-eeee" });

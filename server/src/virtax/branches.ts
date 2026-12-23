@@ -134,11 +134,11 @@ async function materializeFromPoint(
   return updated;
 }
 
-export async function forkBranch(deps: ForkDeps, options: ForkOptions = {}): Promise<MachineRecord> {
-  const { ops, state, config } = deps;
-  const parentId = options.parentId ?? writerIdOf(state);
-  if (!parentId) throw new OffshootError("no-primary", "No primary database yet. Run pnpm setup:primary first.", 409);
-  const parent = mustMachine(state, parentId);
+export function assertForkable(deps: Pick<ForkDeps, "state" | "config">, parentId?: string): MachineRecord {
+  const { state, config } = deps;
+  const resolvedParentId = parentId ?? writerIdOf(state);
+  if (!resolvedParentId) throw new OffshootError("no-primary", "No primary database yet. Run pnpm setup:primary first.", 409);
+  const parent = mustMachine(state, resolvedParentId);
   if (parent.status !== "running" || !parent.machineId) {
     throw new OffshootError("parent-not-running", `${parent.name} is ${parent.status}; fork from a running machine`, 409);
   }
@@ -146,6 +146,12 @@ export async function forkBranch(deps: ForkDeps, options: ForkOptions = {}): Pro
   if (activeBranchCount(state) >= limit) {
     throw new OffshootError("branch-limit", `Branch limit ${limit} reached. Delete a branch first.`, 409);
   }
+  return parent;
+}
+
+export async function forkBranch(deps: ForkDeps, options: ForkOptions = {}): Promise<MachineRecord> {
+  const { ops, state } = deps;
+  const parent = assertForkable(deps, options.parentId);
 
   const id = options.id ?? newBranchId((candidate) => !!state.getMachine(candidate));
   if (state.getMachine(id)) throw new OffshootError("branch-exists", `machine id ${id} already exists`, 409);
@@ -167,7 +173,7 @@ export async function forkBranch(deps: ForkDeps, options: ForkOptions = {}): Pro
   try {
     const capStart = performance.now();
     state.addEvent({ machineId: id, kind: "fork.capture.started", data: { parentId: parent.id } });
-    const point = await ops.capture(parent.machineId, branchPointName(id));
+    const point = await ops.capture(parent.machineId!, branchPointName(id));
     timings.captureMs = elapsed(capStart);
     state.updateMachine(id, { originPointId: point.id });
     state.addEvent({ machineId: id, kind: "fork.capture.done", data: { pointId: point.id, ms: timings.captureMs } });
@@ -311,9 +317,8 @@ export async function promoteBranch(deps: ForkDeps, id: string): Promise<Promote
   return { machine: updatedTarget, writerId: target.id, previousWriter: updatedOld };
 }
 
-export async function resetBranch(deps: ForkDeps, id: string): Promise<MachineRecord> {
-  const { ops, state } = deps;
-  let m = mustMachine(state, id);
+export function assertResettable(state: State, id: string): MachineRecord {
+  const m = mustMachine(state, id);
   assertBranchNotWriter(state, m, "reset");
   if (m.status === "creating" || m.status === "promoting" || m.status === "deleting") {
     throw new OffshootError("wrong-state", `${m.name} is ${m.status}; wait for the current operation to finish`, 409);
@@ -322,8 +327,14 @@ export async function resetBranch(deps: ForkDeps, id: string): Promise<MachineRe
   if (kids.length > 0) {
     throw new OffshootError("has-children", `${m.name} has branches forked from it (${kids.map((k) => k.id).join(", ")}); delete them first`, 409);
   }
-  const originPointId = m.originPointId;
-  if (!originPointId) throw new OffshootError("no-origin-point", `${m.name} has no origin point to reset from`, 409);
+  if (!m.originPointId) throw new OffshootError("no-origin-point", `${m.name} has no origin point to reset from`, 409);
+  return m;
+}
+
+export async function resetBranch(deps: ForkDeps, id: string): Promise<MachineRecord> {
+  const { ops, state } = deps;
+  let m = assertResettable(state, id);
+  const originPointId = m.originPointId!;
 
   state.addEvent({ machineId: id, kind: "branch.reset.started", data: { originPointId } });
   try {

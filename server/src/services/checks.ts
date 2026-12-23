@@ -2,10 +2,19 @@ import { Client } from "pg";
 import type { Check } from "../../../shared/src/types.ts";
 import { CHECKS } from "../../../shared/src/constants.ts";
 
+export interface SqlExecution {
+  command: string;
+  columns: string[];
+  rows: Record<string, unknown>[];
+  rowCount: number;
+}
+
 export interface SqlOps {
   /** Resolves when Postgres on this public port accepts a `SELECT 1`, or rejects after timeoutMs. */
   waitReady(port: number, timeoutMs: number): Promise<void>;
   query<T extends Record<string, unknown> = Record<string, unknown>>(port: number, sql: string, params?: unknown[], timeoutMs?: number): Promise<T[]>;
+  /** Runs one statement and returns columns, rows and the command tag. */
+  run(port: number, sql: string, timeoutMs: number): Promise<SqlExecution>;
 }
 
 export interface PgOpsOptions {
@@ -56,6 +65,21 @@ export function createPgOps(options: PgOpsOptions): SqlOps {
         await c.connect();
         const res = await c.query(sql, params as never[]);
         return res.rows as T[];
+      } finally {
+        await c.end().catch(() => {});
+      }
+    },
+    async run(port: number, sql: string, timeoutMs: number): Promise<SqlExecution> {
+      const c = client(port, timeoutMs);
+      try {
+        await c.connect();
+        const res = await c.query(sql);
+        return {
+          command: res.command ?? "",
+          columns: (res.fields ?? []).map((f) => f.name),
+          rows: res.rows as Record<string, unknown>[],
+          rowCount: res.rowCount ?? res.rows.length,
+        };
       } finally {
         await c.end().catch(() => {});
       }

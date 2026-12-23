@@ -12,7 +12,7 @@ import type {
   VxPort,
   VxSecretStore,
 } from "../../src/virtax/client.ts";
-import type { SqlOps } from "../../src/services/checks.ts";
+import type { SqlExecution, SqlOps } from "../../src/services/checks.ts";
 
 export type FakeFailure = { when: string; error: Error; once?: boolean };
 
@@ -223,6 +223,10 @@ export function fakeSql(overrides: Partial<SqlOps> = {}): SqlOps & { waited: num
     waitReady: async (port: number) => {
       waited.push(port);
       if (overrides.waitReady) await overrides.waitReady(port, 0);
+    },
+    run: async (port: number, sql: string, timeoutMs: number): Promise<SqlExecution> => {
+      if (overrides.run) return overrides.run(port, sql, timeoutMs);
+      return { command: "SELECT", columns: [], rows: [], rowCount: 0 };
     },
     query: async <T extends Record<string, unknown>>(port: number, sql: string, params?: unknown[], timeoutMs?: number): Promise<T[]> => {
       if (overrides.query) return overrides.query<T>(port, sql, params, timeoutMs);

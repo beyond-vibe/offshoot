@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
@@ -106,4 +107,13 @@ export function ensurePgPassword(config: Pick<Config, "secretsPath">): string {
   const password = randomBytes(24).toString("hex");
   writeSecrets(config, { ...readSecrets(config), pgPassword: password });
   return password;
+}
+
+export function gitCommit(root: string = ROOT): string {
+  if (process.env.OFFSHOOT_COMMIT) return process.env.OFFSHOOT_COMMIT;
+  try {
+    return execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+  } catch {
+    return "unknown";
+  }
 }
