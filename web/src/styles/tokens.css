@@ -1,0 +1,62 @@
+:root {
+  /* Color — DESIGN.md §3 */
+  --paper: #f4f0e6;
+  --paper-2: #eae4d6;
+  --paper-3: #dfd7c5;
+  --ink: #141a17;
+  --ink-2: #354039;
+  --muted: #5e6a62;
+  --line: #c9c2b0;
+  --line-strong: #141a17;
+  --branch: #c4402a;
+  --branch-dark: #9e301e;
+  --branch-soft: #f3ddd6;
+  --verify: #1e6b48;
+  --verify-bg: #dee9de;
+  --warn: #7e590f;
+  --warn-bg: #f1e5c8;
+  --fail: #a3221b;
+  --fail-bg: #f1d9d5;
+  --sleep: #3f5570;
+  --sleep-bg: #dce3ec;
+  --stage: #121916;
+  --stage-ink: #f1ecdf;
+  --stage-muted: #9aa79d;
+  --stage-line: #2d3831;
+
+  /* Type */
+  --font-display: "Archivo Variable", "Archivo", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --fs-hero: clamp(36px, 5vw, 56px);
+  --fs-title: 28px;
+  --fs-section: 20px;
+  --fs-lede: 17px;
+  --fs-body: 15px;
+  --fs-small: 13px;
+
+  /* Space */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-6: 24px;
+  --s-8: 32px;
+  --s-12: 48px;
+  --s-16: 64px;
+  --s-24: 96px;
+
+  /* Shape */
+  --radius: 2px;
+  --border: 1px solid var(--line);
+  --border-strong: 1px solid var(--line-strong);
+
+  /* Motion */
+  --t-fast: 140ms cubic-bezier(0.2, 0.7, 0.2, 1);
+  --t-rail: 220ms cubic-bezier(0.2, 0.7, 0.2, 1);
+
+  --header-h: 56px;
+  --rail-w: 280px;
+  --content-max: 1240px;
+}
