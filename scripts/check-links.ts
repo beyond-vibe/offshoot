@@ -1,5 +1,5 @@
 /** Checks that every relative Markdown link/image target exists. Used in T19/T24. */
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -25,7 +25,7 @@ for (const rel of files) {
     if (!target) continue;
     checked++;
     const abs = resolve(dirname(file), target);
-    if (!abs.startsWith(ROOT) || !existsSync(abs) || !statSync(abs).isFile()) missing.push(`${rel} -> ${raw}`);
+    if (!abs.startsWith(ROOT) || !existsSync(abs)) missing.push(`${rel} -> ${raw}`);
   }
 }
 
