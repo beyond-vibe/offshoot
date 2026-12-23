@@ -57,7 +57,14 @@ export function registerStateRoutes(app: FastifyInstance, deps: AppDeps): void {
   let clusterCache: { at: number; value: ClusterInfo } | null = null;
 
   async function clusterInfo(): Promise<ClusterInfo> {
-    if (!deps.ops) return { reachable: false, error: "not-configured" };
+    if (!deps.ops) {
+      return {
+        reachable: false,
+        error: deps.config.virtaxConfigured
+          ? "the controller started without a cluster connection; check the network and restart it"
+          : "not-configured",
+      };
+    }
     if (clusterCache && Date.now() - clusterCache.at < 10_000) return clusterCache.value;
     let value: ClusterInfo;
     try {

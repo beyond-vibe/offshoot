@@ -37,6 +37,13 @@ async function main(): Promise<void> {
     }
   }
 
+  const loopback = config.host === "127.0.0.1" || config.host === "localhost" || config.host === "::1";
+  if (!loopback) {
+    console.error(
+      `offshoot: WARNING: binding ${config.host} because OFFSHOOT_ALLOW_REMOTE=1 — the controller API has NO authentication and exposes operator DSNs; do not expose it to an untrusted network`,
+    );
+  }
+
   const app = buildApp({ config, state, ops, sql, mutex });
 
   const close = async () => {
