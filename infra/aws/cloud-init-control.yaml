@@ -1,0 +1,3 @@
+#cloud-config
+hostname: offshoot-control
+preserve_hostname: false

@@ -1,0 +1,41 @@
+# Offshoot virtax cluster on AWS (rendered by infra/aws/provision.sh; real file is gitignored).
+[release]
+url = "https://storage.googleapis.com/virtax-releases"
+version = "latest"
+
+[cluster]
+name_servers = ["1.1.1.1", "8.8.8.8"]
+
+[[cluster.ranges]]
+name = "ports"
+use = "ports"
+blocks = ["{{CONTROL_PRIVATE}}/32"]
+only = [{ from = 30000, to = 32767 }]
+
+[cluster.worker]
+outside = "{{WORKER_IFACE}}"
+
+[cluster.worker.storage.pools.data]
+store = "s3"
+endpoint = "https://s3.us-east-1.amazonaws.com"
+bucket = "{{BUCKET}}"
+prefix = "cluster-1/data"
+region = "us-east-1"
+size = "100GiB"
+
+[[control]]
+name = "ctl-0"
+ssh = "ubuntu@{{CONTROL_PUBLIC}}"
+at = "{{CONTROL_PRIVATE}}"
+
+[[ingress]]
+name = "ingress-0"
+ssh = "ubuntu@{{CONTROL_PUBLIC}}"
+at = "{{CONTROL_SECONDARY}}"
+addresses = ["{{CONTROL_PRIVATE}}"]
+edge = ["{{CONTROL_IFACE}}"]
+
+[[worker]]
+name = "worker-0"
+ssh = "ubuntu@{{WORKER_PUBLIC}}"
+at = "{{WORKER_PRIVATE}}"
