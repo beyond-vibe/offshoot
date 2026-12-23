@@ -1,0 +1,53 @@
+virtax-install: the cluster file is cluster.toml, and its state is in .virtax-state
+virtax-install dry run succeeded!
+  release: https://storage.googleapis.com/virtax-releases (latest)
+  state:   .virtax-state
+  control: 1 node(s)
+  worker:  1 node(s)
+  ingress: 1 node(s)
+  pool data: store = "s3", bucket offshoot-pool-381492277789-us-east-1, prefix cluster-1/data
+  firewall: ubuntu@3.209.126.62 (ctl-0, ingress-0): not looked at in a dry run; a run warns if one drops the API's callers and the other nodes, what reaches the public ports and hosts, and the other nodes. Should firewalld run there: firewall-cmd --permanent --add-port=7400/tcp --add-port=7480/tcp --add-port=30000-32767/tcp --add-port=30000-32767/udp; firewall-cmd --permanent --zone=trusted --add-source=172.31.11.207/32; firewall-cmd --reload. Should ufw be on: ufw allow 7400/tcp; ufw allow 7480/tcp; ufw allow 30000:32767/tcp; ufw allow 30000:32767/udp; ufw allow from 172.31.11.207/32
+  firewall: ubuntu@100.29.226.107 (worker-0): not looked at in a dry run; a run warns if one drops what machines send out and what the other nodes send it. Should firewalld run there: firewall-cmd --permanent --zone=trusted --add-source=172.31.0.11/32; firewall-cmd --permanent --zone=trusted --add-source=172.31.3.121/32; firewall-cmd --permanent --zone=trusted --add-interface=virtax-net-tun; firewall-cmd --permanent --zone=trusted --add-source=10.64.0.0/10; firewall-cmd --reload. Should ufw be on: ufw allow from 172.31.0.11/32; ufw allow from 172.31.3.121/32; ufw route allow in on virtax-net-tun; ufw route allow from 10.64.0.0/10; ufw route allow to 10.64.0.0/10
+  forwarding: turned on where it is off on each worker's and ingress node's host (net.ipv4.ip_forward = 1, kept by /etc/sysctl.d/60-virtax-forward.conf); a host that forwards already is left as it is
+virtax-install: a dry run reaches no host: the hosts were not looked at, nor whether each service runs its file's program, and the cluster's rules were not asked, so whether the release can follow them is not known
+virtax-install: the cluster file is cluster.toml, and its state is in .virtax-state
+virtax-install: target release 0.1.19 (the host module built on each worker from virtax-host-dkms_0.1.19_all.deb)
+virtax-install: running preflight checks over SSH...
+  ok: ctl-0 (ubuntu@3.209.126.62)
+  ok: ingress-0 (ubuntu@3.209.126.62)
+  ok: worker-0 (ubuntu@100.29.226.107)
+virtax-install: converging control node 'ctl-0' on ubuntu@3.209.126.62 (control.toml missing, console.env missing, server release not installed, control binaries missing, virtax-control.service inactive, virtax-console.service inactive)...
+  virtax-node[control]: downloading virtax-server-linux-x86_64.tar.gz
+  virtax-node[control]: virtax-control.service started
+  virtax-node[control]: virtax-console.service started
+virtax-install: minting operator API key on 'ctl-0'...
+  saved operator API key to .virtax-state/api-key
+virtax-install: connected to control plane leader ctl-0
+virtax-install: adding worker node 'worker-0' on ubuntu@100.29.226.107...
+  virtax-node[worker]: downloading manifest.json
+  virtax-node[worker]: downloading virtax-server-linux-x86_64.tar.gz
+  virtax-node[worker]: downloading virtax-host-dkms_0.1.19_all.deb
+  virtax-node[worker]: installing gcc-13 to build the host module for kernel 7.0.0-1021-aws
+  virtax-node[worker]: another package manager runs on the host (/usr/share/unattended-upgrades/unattended-upgrade-shutdown (981)): apt waits up to 5 minutes for it at each step
+  virtax-node[worker]: installing virtax-host-dkms_0.1.19_all.deb: DKMS builds the host module for kernel 7.0.0-1021-aws
+  virtax-node[worker]: the host module DKMS built for kernel 7.0.0-1021-aws is loaded: ABI 2, source 5b7bd35a4814320595fe3b185d9e370b0499db61b681d5a56c6b6036241926d8
+  virtax-node[worker]: warning: kvm_intel has enable_ipiv=N and CPU does not advertise ipi_virt; skipping IPIv reload
+  virtax-node[worker]: Intel APICv active on kvm_intel (enable_apicv=Y; persisted in /etc/modprobe.d/99-virtax-kvm-intel.conf)
+  virtax-node[worker]: this host did not forward packets: forwarding turned on (net.ipv4.ip_forward = 1), and kept across a restart by /etc/sysctl.d/60-virtax-forward.conf
+  virtax-node[worker]: downloading virtax-guest-x86_64.tar.gz
+  virtax-node[worker]: virtax-storage and virtax-worker restarted
+  joined worker 'worker-0' to cluster
+  worker 'worker-0' is healthy and ready
+virtax-install: adding ingress node 'ingress-0' on ubuntu@3.209.126.62...
+  virtax-node[ingress]: downloading virtax-server-linux-x86_64.tar.gz
+  virtax-node[ingress]: this host did not forward packets: forwarding turned on (net.ipv4.ip_forward = 1), and kept across a restart by /etc/sysctl.d/60-virtax-forward.conf
+  virtax-node[ingress]: virtax-ingress.service started
+  joined ingress 'ingress-0' to cluster
+
+Virtax 0.1.19 is up!
+  control nodes: 1
+  joined learners: 2
+  state directory: .virtax-state
+  operator API key: .virtax-state/api-key
+  control API for callers: 172.31.3.121:7400
+  web console: http://172.31.3.121:7480

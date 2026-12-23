@@ -1,0 +1,39 @@
+{
+  "pass": true,
+  "prefix": "offshoot-spike-my0ob24s",
+  "startedAt": "2026-12-23T21:57:16.300Z",
+  "timings": {
+    "captureMs": 1307,
+    "copyMs": 497,
+    "createMs": 1236,
+    "readyMs": 1325,
+    "totalMs": 4365
+  },
+  "checks": {
+    "postmaster_start_equal": true,
+    "invariant": true,
+    "primary_invariant": true,
+    "point_in_time": true,
+    "probe_absent_on_primary": true,
+    "probe_present_on_branch": true,
+    "primary_failures_zero": true,
+    "wake_preserved_table": true
+  },
+  "load": {
+    "committed": 42,
+    "failed": 0,
+    "failedBefore": 0
+  },
+  "ids": {
+    "point": "pnt_9d05319c599544d1c271",
+    "primary": "mch_38250265be796de8e428",
+    "branch": "mch_0c6303de44ef4d3f0f09",
+    "primaryPort": "prt_f3374df748596a55bb75",
+    "branchPort": "prt_f2082005433304ee1604",
+    "primaryPortNumber": 32010,
+    "branchPortNumber": 31007
+  },
+  "postgres": "PostgreSQL 17.12 (Debian 17.12-1.pgdg13+1) on x86_64-pc-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit",
+  "postmasterStartEpoch": "1798063057",
+  "finishedAt": "2026-12-23T21:57:58.904Z"
+}
