@@ -1,8 +1,162 @@
 # Offshoot
 
-Offshoot forks a running Postgres database — memory, cache and disks — into an isolated, writable branch on your own virtax cluster, with no dump, no restore and no restart.
+**Fork a running Postgres database — memory, cache and disks — into an isolated, writable branch on your own virtax cluster, with no dump, no restore and no Postgres restart.**
 
-*Build in progress. Full README lands with the product.*
+**Result (run `2026-12-23t23-06-37z`):** a 491 MiB Postgres 17 database under 8 concurrent writers was forked into a branch that answered SQL in **1.71 s** (capture 0.90 s · disk copy 0.11 s · start 0.32 s · first SQL 0.34 s). `pg_dump -Fc` + `createdb` + `pg_restore` of the same dataset took **15.22 s** — **8.9× slower**. All 9 checks passed, including identical `pg_postmaster_start_time()` on writer and branch (Postgres never restarted), a holding ledger invariant, zero failed writer transactions during capture + fork, and a branch probe table absent from the writer.
+→ **[Read the full case and checks in `EVIDENCE.md`](EVIDENCE.md)** · [machine-readable run](evidence/latest.json) · [virtax resource dump](evidence/virtax-2026-12-23t23-06-37z.txt) · [screenshot of the evidence page](docs/screenshots/evidence-1440.png)
+*Mode and principal limitation:* recorded run measured once for the fork and once for the baseline, on AWS `ap-southeast-1` with a single `m8i.xlarge` worker using **EC2 nested virtualization**, on a synthetic fixture. These are not bare-metal figures or a promise for other hardware or workloads.
+
+**Runnable entry point (local controller):** after [Running](#running), open **`http://127.0.0.1:4310`** — the workspace forks the writer, shows the timing and proof checks, and runs SQL only on branches. **`pnpm deciding-test`** reproduces the evidence above on a live cluster.
+
+**Try it in 60 seconds** (no cluster needed): (1) read [EVIDENCE.md](EVIDENCE.md) and the checks table (20 s); (2) open [evidence/latest.json](evidence/latest.json) and [evidence/virtax-2026-12-23t23-06-37z.txt](evidence/virtax-2026-12-23t23-06-37z.txt) to see the virtax point, disks, machine and port IDs captured before cleanup (20 s); (3) look at the two screens in [docs/screenshots/](docs/screenshots/) (10 s); (4) to change an input safely, run the stack and click **Fork from primary**, then run a preset in the branch SQL console — writes run only against the branch, never the writer (about 15 minutes to provision, see [Running](#running); the fork itself takes about 1–2 s).
+
+---
+
+## Product
+
+**Who it is for.** Backend and platform engineers who run their own Postgres and need a production-sized copy to test a risky migration — or to give each coding agent a disposable database — without copying production or sharing one staging database.
+
+**The problem.** `pg_dump` + restore takes minutes to hours and drifts; shared staging breaks when two migrations or agents collide; `CREATE DATABASE ... TEMPLATE` refuses while sessions are connected; DBLab thin clones need a ZFS host plus a Postgres restart and WAL recovery; Neon branches require moving production to a hosted service.
+
+**Value proposition.** Offshoot uses a **virtax point** — a live snapshot of a running machine's memory and disks — as the branching primitive. Capture the point while the database is being written to, copy its frozen disks copy-on-write, start a machine from the point on an isolated network, and hand back a DSN. Postgres resumes the processes it was running: no restart, no recovery, no storage-engine integration.
+
+**Why now.** virtax 0.1.19 ships memory copy-on-write points, instant disk copies, private networks, public ports and hibernate/wake behind one API; at the same time teams are running parallel coding agents and testing schema changes against real data volumes.
+
+**Key insight.** A database branch does not need a database-specific cloning engine if the whole machine — memory and disks — can be forked. The integrity proof is as simple as it is strong: `pg_postmaster_start_time()` is unchanged, the ledger invariant holds, and writes after capture are absent from the branch.
+
+## User Experience
+
+- **Primary workflow.** Open the workspace (`/`) → the writer is selected and shows ledger total, live commit rate and Postgres start time → click **Fork from primary** → a new branch node appears in the lineage rail with an elapsed timer, then a `1.71 s` readout with four proportional step timings, copyable resource IDs and a DSN → run SQL (presets: risky migration, a write, a branch-only table, invariant check) on the branch → inspect the proof checks and event log → hibernate/wake, reset from the origin point, promote the branch to writer, or delete it.
+- **Activation moment.** The branch is queryable before the reader expects a copy to exist — and `Postgres never restarted` shows PASS on the same screen.
+- **Important interactions.** Guarded lifecycle actions (writer cannot be hibernated, reset, deleted; branches with children cannot be reset or deleted), confirm dialogs, copy-to-clipboard IDs and DSN, keyboard-driven dialog focus trap, live polling while an operation runs.
+- **Differentiation.** Every other tool in the comparison copies data through the database or a filesystem. Offshoot forks the *machine that is running the database* and proves the absence of a restart.
+
+## Innovation
+
+What becomes possible that was difficult or slow before: a writable, isolated copy of a *running* Postgres with its memory already warm, in about a second, on your own servers, without ZFS, a database plugin, or a flagged `CREATE DATABASE`.
+
+**Why not a thin wrapper.** The product is an orchestration and proof system built specifically around virtax primitives:
+
+- capture a **point** of the running machine while it is under write load (`server/src/virtax/branches.ts:176` → `server/src/virtax/client.ts:282`);
+- copy the point's frozen boot and data disks copy-on-write (`branches.ts:91-92` → `client.ts:292`);
+- create and start a machine **from the point** on a separate private network (`branches.ts:101-123` → `client.ts:244-261`);
+- allocate its own public port, then verify the branch both writes and serves via that port (`branches.ts:112-135`);
+- promote by allocating a new port for the old writer, re-pointing the stable writer port with `port.point`, verifying it answers, and compensating back if not (`branches.ts:261-297` → `client.ts:322`);
+- hibernate/wake idle branches (`branches.ts:201-225`), reset by re-forking from the stored origin point, and reconcile state on boot.
+
+**What technology enables it.** virtax 0.1.19's point-with-memory (copy-on-write through its kernel module), instant disk copies, machine start from a point, isolated networks, public ports and hibernate/wake. See the sponsor integration map below.
+
+## Hackathon Relevance
+
+- **Event:** virtax Holiday Hackathon (21 December 2026 – 2 January 2027), judged by the virtax team on **what an entry does with virtax, how hard the problem is, and how well it is built** ([rules](https://virtax.dev/hackathon/)).
+- **Prize target:** the overall prizes ($10,000 / $3,000 / $2,000). There are **no partner prizes** in this event. The product is positioned in the brief's **"Apps on top — managed databases"** idea; the brief says other ideas count too.
+- **Sponsor integration map** (all SDK calls go through `server/src/virtax/client.ts`; routes and services never call virtax directly):
+
+| virtax capability | What Offshoot does with it | Exact code |
+|---|---|---|
+| **Point** (snapshot with memory) | Captures the running writer under load; origin point kept for reset, children and cleanup | `server/src/virtax/client.ts:282`, `server/src/virtax/branches.ts:176` |
+| **Disk copy-on-write** | Copies the point's frozen `boot` and `data` disks in parallel | `server/src/virtax/client.ts:292`, `server/src/virtax/branches.ts:91-92` |
+| **Machine from point** | Starts the branch from `image.point(point, {disk})` with its own data block; resumes Postgres in memory | `server/src/virtax/client.ts:244-252`, `server/src/virtax/branches.ts:102` |
+| **Machine (OCI + image)** | Creates the primary from `docker.io/library/postgres:17` with a 10 GiB data disk | `server/src/virtax/provision.ts:79-116`, `server/src/virtax/client.ts:206-231` |
+| **Network** | `offshoot-primary` and `offshoot-branches`: branches cannot reach the primary and vice versa | `server/src/virtax/provision.ts:68-69`, `server/src/virtax/branches.ts:101`, `server/src/virtax/client.ts:186-190` |
+| **Public port + `port.point`** | Writer port, per-branch port, and promotion by re-pointing the stable writer port | `server/src/virtax/client.ts:309-334`, `server/src/virtax/branches.ts:112-135, 261-297` |
+| **Secrets** | Write-only store `offshoot-pg` injects `POSTGRES_PASSWORD` via `SecretRef`; inherited by branches through the point | `server/src/virtax/provision.ts:70, 92-96`, `server/src/virtax/client.ts:197-201` |
+| **Hibernate / wake** | Idle branches release their worker and resume on the same port | `server/src/virtax/branches.ts:201-225`, `server/src/virtax/client.ts:349-359` |
+| **Exec inside OCI machines** | Runs `pg_dump` / `pg_restore` baseline as the `postgres` user inside the writer | `scripts/deciding-test.ts:26-41`, `server/src/virtax/client.ts:403-406` |
+| **Cluster/node reads** | Cluster build, node and worker counts in the header and evidence | `server/src/virtax/client.ts:414-415`, `server/src/routes/state.ts` |
+
+- **How each judging criterion is addressed:**
+  - *What it does with virtax:* the branch's existence, isolation, lifecycle, promotion and no-restart property all come from virtax primitives (table above); removing points/disk-copy/ports leaves the slow dump/restore baseline.
+  - *How hard the problem is:* consistency of a live-forked database under concurrent writes, proof of no restart (`pg_postmaster_start_time()`), point-in-time boundary, isolation probe, promotion with compensation, cleanup and reconcile, all exercised through a real SDK against a real cluster.
+  - *How well it is built:* typed TypeScript controller with a 4-table SQLite state model, zod-validated HTTP API, single mutation lock, failure compensation, 63 automated tests including 16 security/misleading-output tests, a designed accessible UI, and a reproducible deciding test (`pnpm deciding-test`). Evidence: [EVIDENCE.md](EVIDENCE.md), [docs/security-review.md](docs/security-review.md), [docs/design-review.md](docs/design-review.md).
+
+## Provenance
+
+- **Built during the hackathon:** all application code in this repository (`server/`, `web/`, `shared/`, `scripts/`, `fixtures/`, `infra/aws/`) was written during the virtax Holiday Hackathon (21 December 2026 – 2 January 2027) for this entry. The repository started empty at T01.
+- **Reused third-party/open-source software:** virtax 0.1.19 cluster, SDK, `vx` CLI and installer (SDK/CLI/API Apache-2.0; core used as a deployed hackathon cluster under its license, not copied into this repo); `docker.io/library/postgres:17` official image; open-source npm packages listed in `package.json` with their licences (Fastify MIT, React MIT, Vite MIT, pg MIT, zod MIT, Vitest MIT, Fontsource fonts SIL OFL, virtax SDK Apache-2.0); the Ubuntu 24.04 AWS AMI and AWS services (EC2, S3, IAM, SSM).
+- **What is new here:** the Offshoot controller, orchestration, data model, API, web UI, fixture/load generator, deciding test, AWS provisioning scripts, identity and documentation. The older `scripts/spike/fork-postgres.ts` and `SPIKE.md` are from this hackathon (T04) and are kept as de-risking evidence, not used at runtime.
+- **AI tools used:** product planning, steering and architecture were prepared in `AGENTS.md`, `FOUNDER.md` and discovery/build notes under `~/common/discovery/virtax-holiday-2026/` (not part of this repository); an AI coding agent (opencode) executed tasks from those plans, wrote commits T01–T28, and ran the real-cluster tests and browser checks recorded here. No AI-generated voices, images, music or video are part of the entry. Every claim in this README maps to a recorded run, a test or code.
+
+## Architecture
+
+**System overview.** One Node.js 24 TypeScript controller (Fastify 5, `node:sqlite`, `pg`, virtax SDK) runs on the operator's machine, serves the built React 19 SPA at `127.0.0.1:4310`, and talks gRPC to the virtax control node on AWS plus SQL to Postgres machines through allocated public ports. The AWS cluster is provisioned by `infra/aws/*.sh`: one `m7i.large` control + ingress instance, one `m8i.xlarge` worker with EC2 nested virtualization enabled, an S3 bucket as the virtax pool, two Elastic IPs, and a security group restricted to the operator's IP. A live-fork run creates a point, two disk copies, a machine, a port and (optionally) probe SQL; the evidence page reads the latest deciding-test JSON.
+
+- **Major components:** `server/src/virtax/{client,provision,branches}.ts` own all virtax calls and the fork/lifecycle state machine; `server/src/services/{checks,load,evidence}.ts` own SQL facts/checks, the load generator and evidence files; `server/src/routes/*` own the HTTP contract; `shared/` holds types, zod schemas and constants; `web/src` is the SPA; `scripts/deciding-test.ts` runs the proof; `infra/aws/` provisions and tears down AWS.
+- **Backend decision.** A backend is required (secrets, privileged orchestration, persistence, SQL verification, evidence) — see `ARCHITECTURE.md` in the build notes for the full alternatives matrix. Node/TypeScript was chosen because virtax's first-class SDK and gRPC protos are TypeScript, `pg` and the React UI share types via `shared/`, and Node 24's built-in SQLite removes native build steps. Alternatives rejected: frontend-only (cannot hold keys), serverless/edge (no long-lived gRPC + local SQLite), Rust (no SDK advantage, more code for the same product), Python (weaker end-to-end types).
+- **Data flow (fork):** `POST /api/branches` → mutex → row `creating` + events → `machine.capture` (point) → parallel `disk.copy` boot/data → `image.point` + `machine.create` on `offshoot-branches` → `port.allocate` → `machine.until("running")` → `SELECT 1` on the branch port → row `running` with timings; failures mark `failed` and compensate.
+- **External services:** virtax control API (`VIRTAX_API:7400`), Postgres ports (30000–32767), AWS EC2/S3/IAM/SSM. No AI/LLM services, no analytics, no telemetry.
+- **Frontend/backend boundary:** the SPA never calls virtax or Postgres directly; every action is an authenticated-by-locality HTTP call to the controller, which is the only holder of the virtax key and Postgres password.
+- **Technical decisions and trade-offs:** see [docs/security-review.md](docs/security-review.md), `docs/design-review.md`, and the build package `DECISIONS.md` (D01–D42) in the discovery folder.
+
+## Running
+
+**Prerequisites:** Node.js 24.x, pnpm 11.x, git, `jq`, an AWS CLI profile authenticated to an account with EC2/S3/IAM/SSM permissions and credits (the recorded run used `ap-southeast-1`), an SSH key at `~/.ssh/id_ed25519` (public key imported by `provision.sh`), and `curl`. The virtax cluster needs no license key for a hackathon entry.
+
+**Install:**
+```sh
+git clone https://github.com/PhiBao/offshoot.git   # public repo URL (founder-created)
+cd offshoot
+pnpm install
+cp .env.example .env                                # the AWS install script fills VIRTAX_API / VIRTAX_API_KEY / OFFSHOOT_PUBLIC_HOST
+```
+
+**Environment variables** (`.env.example` is committed; `.env` is gitignored):
+
+| Variable | Meaning |
+|---|---|
+| `VIRTAX_API` | virtax control API host (`<control-eip>`, port 7400 plain gRPC, no scheme) — written by `infra/aws/install-virtax.sh` |
+| `VIRTAX_API_KEY` | virtax operator API key (0600 `.env`; from `infra/aws/.virtax-state/api-key`) — written without printing |
+| `OFFSHOOT_PUBLIC_HOST` | public host used to build DSNs and connect to Postgres ports (control Elastic IP) |
+| `OFFSHOOT_HOST` / `OFFSHOOT_PORT` | controller bind; defaults `127.0.0.1` / `4310` (loopback only) |
+| `OFFSHOOT_DATA_DIR` | local runtime state: `.offshoot/` SQLite, secrets, load stats (gitignored) |
+| `OFFSHOOT_MAX_BRANCHES` | branch guard rail, default 6 |
+| `OFFSHOOT_ALLOW_REMOTE` | set `1` only to bind a non-loopback address — no authentication, exposes DSNs |
+| `OFFSHOOT_PORT_RANGE` / `OFFSHOOT_PG_DB` / `OFFSHOOT_PG_USER` | virtax port range name, database `appdb`, user `postgres` |
+
+**Bring up the cluster and primary** (about 8–10 minutes the first time; ~$10/day while running):
+```sh
+bash infra/aws/provision.sh        # VPC/default subnet, SG (operator IP), EIPs, S3 bucket, IAM role, two instances
+bash infra/aws/install-virtax.sh   # installs virtax 0.1.19 (control+ingress+worker), vx, writes .env
+pnpm setup:primary                 # creates Postgres 17 primary, data disk, writer port, seeds 1.4M rows (~475 MiB)
+pnpm load --seconds 30             # optional invariant-preserving write load (concurrent with the UI or deciding test)
+pnpm start                         # controller + built SPA on http://127.0.0.1:4310
+```
+Pause/resume/teardown: `bash infra/aws/stop.sh`, `bash infra/aws/start.sh` (refreshes operator-IP rule and ingress secondary address), `bash infra/aws/refresh-ip.sh` after your public IP changes, `bash infra/aws/teardown.sh --yes --purge-bucket`. The AWS scripts are idempotent; all resources are tagged `offshoot=1`.
+
+**Development / checks:**
+```sh
+pnpm typecheck        # tsc for server/shared/scripts and web
+pnpm test             # 63 vitest tests (unit, fake-virtax orchestration, API, evidence, security)
+pnpm build:web        # Vite production build served by the controller
+pnpm check            # typecheck + test + web build
+pnpm dev              # Vite dev server (5173, proxies /api) + tsx watch controller
+pnpm deciding-test    # live deciding test; updates evidence/latest.json and EVIDENCE.md (~2m15s, baseline dominates)
+```
+
+## Demo
+
+- **Recorded result:** [EVIDENCE.md](EVIDENCE.md) and the Evidence page at `http://127.0.0.1:4310/evidence` render the latest run; screenshots in [docs/screenshots/](docs/screenshots/). A static showcase page is generated from the same evidence in Wave 3 (`pnpm showcase:build`).
+- **Live local flow (about 60 seconds once the stack is up):** start `pnpm load --seconds 60` in one terminal and `pnpm start` in another → open `http://127.0.0.1:4310/` → click **Fork from primary** → watch the creating timer, then the `~1–2 s` readout and PASS checks → choose **Risky migration** (14,139 rows, ~0.8 s) or **Branch-only table** and click **Run** → see the result table and the writer's checks stay green → try **Hibernate** / **Wake**, **Promote to writer** (then promote `primary` back), **Reset**, **Delete**.
+- **What the judge should try first:** open the Evidence page, then fork and run **Branch-only table** on the branch; check the `Branch writes stay on the branch` and `Postgres never restarted` proofs and compare with the writer's `Ledger total` and start time.
+- **Required setup:** the AWS cluster and primary above. The controller has no login because it binds `127.0.0.1`. There is no permanently hosted live instance; the repo is self-contained and the recorded evidence is readable without running anything.
+
+## Verification
+
+| Claim | Status | How to check |
+|---|---|---|
+| Fork of a running Postgres resumes in-memory processes without restart | **Real, live on AWS virtax** | `evidence/latest.json` → `no-restart` check (epoch equality with `2026-12-23T22:42:41Z`); re-run `pnpm deciding-test` |
+| Branch data is consistent at the capture instant | **Real** | `ledger-total` + `paired-rows` checks on the branch (ledger 2,000,000,000; 0 unmatched transfers) |
+| Writer had zero failed transactions during capture + fork | **Real** | `primary-failures` check (0 failed; 103 committed in the window); load stats in `.offshoot/load-stats.json` |
+| Branch writes stay isolated; post-capture writes are absent | **Real** | `probe-isolation`, `negative`, `point-in-time` checks; SQL console on branch vs 403 on writer |
+| Timing vs baseline | **Real, one run each** | `readyMs` 1705 vs `baselineMs` 15217 (8.9×); see caveats in `EVIDENCE.md` |
+| virtax resource IDs | **Real, captured before cleanup** | `evidence/virtax-2026-12-23t23-06-37z.txt` (point, disks, machine, port, network outputs); branches are deleted after the run, so IDs are historical — re-run to observe new live resources with `vx` |
+| Lifecycle (hibernate/wake/promote/reset/delete) | **Real** | Browser E2E on the cluster (T14/T17 notes); API + orchestration tests |
+| Controller API, state machine, validation | **Real** | `pnpm test` (63 tests; fake `VirtaxOps` for deterministic failure paths) |
+| Fixture data | **Synthetic** (not user data) | `fixtures/schema.sql`, `fixtures/seed.sql`; ledger invariant checked |
+| Load generator | **Real Postgres writes**, with `synchronous_commit=off` on the fixture primary | `server/src/services/load.ts`; caveat recorded in evidence |
+| Static showcase / README evidence snapshot | **Recorded snapshot**, not a live app | `showcase/` generated from `evidence/latest.json` (Wave 3), labelled as such |
+| Mocked functionality in the core | **None** | Every fork/copy/port/machine/SQL/check call in the product path goes to the real cluster; only unit tests use an in-memory fake |
+| Onchain | Not applicable | Offshoot is a self-hosted database tool; no chain component |
 
 ## Security and Reliability
 
@@ -10,6 +164,21 @@ Offshoot is a single-operator tool. The controller binds `127.0.0.1` and has no 
 
 The SQL console runs only on non-writer branches, accepts one statement per request (≤ 20 KB, 10 s timeout, 200-row response cap), and rejects transaction control, `COPY`, `ALTER SYSTEM` and database-level DDL. The writer and any branch with children are protected from delete/reset (409), and a server-side branch limit plus a single mutation lock prevent runaway forks. Evidence files are read only after a strict run-id check and path containment check. AWS access is limited by a security group that admits only the operator's current IP; resources are tagged `offshoot=1` and destroyed by `infra/aws/teardown.sh`.
 
-Failure handling: forks compensate created resources and mark the row failed; promote allocates and verifies a new port for the old writer before re-pointing the stable writer port and compensates back if verification fails; reconcile on boot marks rows whose resources vanished and never auto-deletes unknown resources; a cluster outage marks nothing failed. See `docs/security-review.md` for the threat table, residual risks and test evidence.
+Failure handling: forks compensate created resources and mark the row failed; promote allocates and verifies a new port for the old writer before re-pointing the stable writer port and compensates back if verification fails; reconcile on boot marks rows whose resources vanished and never auto-deletes unknown resources; a cluster outage marks nothing failed. See [docs/security-review.md](docs/security-review.md) for the threat table, residual risks and test evidence.
 
 Known limits: the same Postgres password is inherited by every branch; public branch ports use password auth over plain TCP inside the operator-IP allowlist (fine for synthetic fixture data, not for sensitive production data); cleanup after a mid-fork cluster failure is best-effort.
+
+## Limitations and Roadmap
+
+- **One run each, nested CPU.** The 1.71 s vs 15.22 s comparison (8.9×) is a single fork and a single baseline on an `m8i.xlarge` EC2 instance with nested virtualization, not repeated trials or bare metal. Absolute times vary with storage and memory state; the proof checks (no restart, invariant, isolation) are independent of timing.
+- **Single worker.** The cluster has one worker, so live migration across workers is not demonstrated; points and branches still fork on that worker and hibernate/wake.
+- **Postgres 17 only**, no data masking, no continuous replication/CDC, no automatic migration diffing or CI app. Branches are point-in-time snapshots and do not follow later writer changes.
+- **Same password across branches**, and plain TCP to public Postgres ports (restricted by security group).
+- **Open virtax issues** #1935 (64 memory layers per region after 63 point captures) and #1936 (each capture adds a 64 MiB disk layer) are bounded by our design: each branch keeps only its origin point, deletes its point with the branch, and the UI/API cap active branches at 6. Long-lived heavy capture loops are not supported.
+- **Cleanup is best-effort.** A cluster failure during compensation can leave `offshoot-*` resources; `vx machine list` / `vx disk list` show them and they can be removed manually. `reconcile` marks rows failed but never deletes unknown resources.
+- **No hosted live demo.** Judges can read the evidence and reproduce on their own cluster; the static showcase is a snapshot.
+- **Roadmap:** multi-worker fork/move; masked branches; branch expiry; CI/GitHub integration; multi-engine support; auth and multi-user teams; a tuned benchmark suite with repeated trials.
+
+## Licence
+
+Apache-2.0 (`LICENSE`) for Offshoot's own code. virtax is used as a deployed cluster and SDK under its own licences (SDK/CLI/API Apache-2.0; core source-available under PolyForm Noncommercial with the Virtax Small Company Exception). Trademarks belong to their owners.

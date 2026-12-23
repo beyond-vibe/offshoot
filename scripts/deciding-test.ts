@@ -306,14 +306,15 @@ async function main(): Promise<void> {
     ];
 
     // --- AWS environment info (no account id) ---
-    let aws: { region?: string; worker?: { instanceType?: string; publicIp?: string; sshKey?: string }; control?: { instanceType?: string } } | null = null;
+    let aws: { region?: string; worker?: { instanceType?: string; publicIp?: string }; control?: { instanceType?: string }; sshKey?: string } | null = null;
     try {
       const awsState = JSON.parse(readFileSync(join(ROOT, ".offshoot/aws-state.json"), "utf8"));
-      aws = { region: awsState.region, worker: awsState.worker, control: awsState.control };
+      aws = { region: awsState.region, worker: awsState.worker, control: awsState.control, sshKey: awsState.sshKey };
     } catch {
       aws = null;
     }
-    const kernel = aws?.worker ? hostKernel(aws.worker.sshKey, aws.worker.publicIp) : undefined;
+    const kernel = aws?.worker?.publicIp ? hostKernel(aws.sshKey, aws.worker.publicIp) : undefined;
+    const pgVersionMatch = /^PostgreSQL (\d+(?:\.\d+)?)/.exec(versionRow?.v ?? "");
     const virtax = await ops.clusterInfo().catch(() => null);
 
     const evidence: EvidenceFile = {
@@ -329,7 +330,7 @@ async function main(): Promise<void> {
         controlInstanceType: aws?.control?.instanceType,
         kernel,
         virtaxBuild: virtax?.build,
-        postgresVersion: versionRow?.v?.replace(/^PostgreSQL /, "").slice(0, 60),
+        postgresVersion: pgVersionMatch ? pgVersionMatch[1] : undefined,
         host: "AWS EC2 (nested virtualization, one worker)",
       },
       timings: {

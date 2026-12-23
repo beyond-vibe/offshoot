@@ -1,0 +1,178 @@
+{
+  "runId": "2026-12-23t23-06-37z",
+  "startedAt": "2026-12-23T23:06:37.816Z",
+  "finishedAt": "2026-12-23T23:07:09.789Z",
+  "commit": "2dc75b2",
+  "pass": true,
+  "fixture": {
+    "dbSizeBytes": 514447027,
+    "accounts": 20000,
+    "transfers": 1429037,
+    "events": 1429037
+  },
+  "environment": {
+    "region": "ap-southeast-1",
+    "workerInstanceType": "m8i.xlarge",
+    "controlInstanceType": "m7i.large",
+    "kernel": "7.0.0-1021-aws",
+    "virtaxBuild": "f4b34be023851dd2",
+    "postgresVersion": "17.12",
+    "host": "AWS EC2 (nested virtualization, one worker)"
+  },
+  "timings": {
+    "captureMs": 900,
+    "copyMs": 109,
+    "createMs": 318,
+    "readyMs": 344,
+    "totalMs": 1705
+  },
+  "baselineMs": 15217,
+  "baselineMethod": "pg_dump -Fc + createdb + pg_restore + row-count check, inside the writer machine with write load paused; temporary database dropped",
+  "speedRatio": 8.9,
+  "readyMs": 1705,
+  "failedTx": 0,
+  "postmasterStart": "2026-12-23T22:42:41Z",
+  "load": {
+    "concurrency": 8,
+    "committed": 241,
+    "failed": 0,
+    "rolledBack": 0,
+    "p50Ms": 210.8,
+    "p95Ms": 235.7,
+    "warmupSeconds": 3,
+    "seconds": 6.9
+  },
+  "checks": [
+    {
+      "id": "ledger-total",
+      "label": "Ledger total holds",
+      "expected": "2,000,000,000",
+      "actual": "2,000,000,000",
+      "pass": true,
+      "note": "SUM(accounts.balance) equals the seeded ledger total"
+    },
+    {
+      "id": "paired-rows",
+      "label": "Transfers and events paired",
+      "expected": "0 unmatched transfers",
+      "actual": "0 unmatched",
+      "pass": true,
+      "note": "1,429,183 transfers, 1,429,183 events"
+    },
+    {
+      "id": "no-restart",
+      "label": "Postgres never restarted",
+      "expected": "2026-12-23T22:42:41Z",
+      "actual": "2026-12-23T22:42:41Z",
+      "pass": true,
+      "note": "pg_postmaster_start_time() equals the primary's first start time"
+    },
+    {
+      "id": "point-in-time",
+      "label": "Branch is point-in-time",
+      "expected": "<= writer max 1,429,327",
+      "actual": "branch max 1,429,190",
+      "pass": true,
+      "note": "writer is 137 transfers ahead (writes after capture are absent)"
+    },
+    {
+      "id": "probe-isolation",
+      "label": "Branch writes stay on the branch",
+      "expected": "branch_probe absent on writer",
+      "actual": "absent on writer",
+      "pass": true,
+      "note": "a table created on the branch is visible only there"
+    },
+    {
+      "id": "ready",
+      "label": "Branch ready in under 5 s",
+      "expected": "<= 5000 ms",
+      "actual": "1705 ms",
+      "pass": true,
+      "note": "capture start to first successful SELECT 1 on the branch"
+    },
+    {
+      "id": "speed",
+      "label": "At least 5× faster than dump/restore",
+      "expected": ">= 5× baseline (15217 ms)",
+      "actual": "8.9×",
+      "pass": true
+    },
+    {
+      "id": "primary-failures",
+      "label": "Writer had 0 failed transactions during capture + fork",
+      "expected": "0 failed",
+      "actual": "0 failed",
+      "pass": true,
+      "note": "103 transactions committed during the window"
+    },
+    {
+      "id": "negative",
+      "label": "Writes after capture are absent from the branch",
+      "expected": "branch max < writer max (writer 1429327)",
+      "actual": "branch max 1429190",
+      "pass": true,
+      "note": "point-in-time snapshot, not a replica"
+    }
+  ],
+  "resources": [
+    {
+      "kind": "machine",
+      "id": "mch_1b69da3a377ba07a78e5",
+      "name": "offshoot-b-60de",
+      "phase": "running (branch)"
+    },
+    {
+      "kind": "point",
+      "id": "pnt_c1c60a4eea512bb78f7e",
+      "name": "offshoot-b-60de-from-1",
+      "phase": "ready"
+    },
+    {
+      "kind": "disk",
+      "id": "dsk_b3c0f5b77a8032aaa978",
+      "name": "branch boot (COW copy)"
+    },
+    {
+      "kind": "disk",
+      "id": "dsk_67e20ee0b861e1181866",
+      "name": "branch data (COW copy)"
+    },
+    {
+      "kind": "port",
+      "id": "prt_8644ca667f59b8084dae",
+      "name": "172.31.41.227:30932",
+      "phase": "branch public port"
+    },
+    {
+      "kind": "network",
+      "id": "net_ebb0d1e15d61a381f7fa",
+      "name": "offshoot-branches"
+    },
+    {
+      "kind": "machine",
+      "id": "mch_10f5befb05f26af3b5e4",
+      "name": "offshoot-primary",
+      "phase": "running (writer)"
+    },
+    {
+      "kind": "port",
+      "id": "prt_02d3c43e20ebf2a6e65a",
+      "name": "writer public port :30897",
+      "phase": "stable writer port"
+    }
+  ],
+  "negative": {
+    "branchMaxTransferId": 1429190,
+    "primaryMaxTransferIdAfter": 1429327,
+    "branchProbeOnPrimary": false,
+    "passed": true
+  },
+  "caveats": [
+    "One run each; the fork was measured under live load and the baseline afterwards with the write load paused, on the same primary machine and dataset (the few hundred load-window transfers are included in the baseline dump).",
+    "The baseline restores into a temporary database on the same Postgres instance and drops it; the fork starts a second machine from a virtax point with memory.",
+    "Worker runs on AWS m8i.xlarge with EC2 nested virtualization; timings are not bare-metal figures and are not a promise for other hardware.",
+    "Fixture data is synthetic. The load generator sets synchronous_commit=off on the primary for the fixture so transactions reflect row changes rather than WAL fsync latency.",
+    "Baseline dump size was 41.2 MiB."
+  ]
+}

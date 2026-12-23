@@ -282,7 +282,7 @@ state={
  "vpcId": "$VPC_ID", "subnetId": "$SUBNET_ID", "subnetCidr": "$SUBNET_CIDR",
  "securityGroupId": "$SG_ID", "keyName": "$KEY_NAME", "sshKey": "$SSH_KEY",
  "bucket": "$BUCKET", "ami": "$AMI", "profileName": "$PROFILE_NAME",
- "control": {"id":"$CONTROL_ID","publicIp":"$CONTROL_PUBLIC","privateIp":"$CONTROL_PRIVATE","interface":"$CONTROL_IFACE","eipAllocationId":"$CONTROL_EIP_ALLOC"},
+ "control": {"id":"$CONTROL_ID","publicIp":"$CONTROL_PUBLIC","privateIp":"$CONTROL_PRIVATE","interface":"$CONTROL_IFACE","eipAllocationId":"$CONTROL_EIP_ALLOC","instanceType":"m7i.large"},
  "worker": {"id":"$WORKER_ID","publicIp":"$WORKER_PUBLIC","privateIp":"$WORKER_PRIVATE","interface":"$WORKER_IFACE","eipAllocationId":"$WORKER_EIP_ALLOC","instanceType":"m8i.xlarge"},
  "controlSecondary": "$SECONDARY_IP", "subnetPrefix": $SUBNET_PREFIX,
  "clusterVersion": "latest"
