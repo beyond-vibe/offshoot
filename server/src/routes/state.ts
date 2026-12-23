@@ -86,6 +86,7 @@ export function registerStateRoutes(app: FastifyInstance, deps: AppDeps): void {
     const body: StateResponse = {
       writerId: state.getSetting("writer_machine_id") ?? state.getWriter()?.id ?? null,
       machines,
+      events: state.listEvents({ limit: 50 }),
       cluster: await clusterInfo(),
       load: readLoadStats(join(config.dataDir, "load-stats.json")),
       evidence,

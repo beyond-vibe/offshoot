@@ -1,7 +1,6 @@
 import type { ChecksResponse, MachineView, StateResponse } from "../../../shared/src/types.ts";
 import { WriterStage } from "./WriterStage.tsx";
-import { StateChip } from "./StateChip.tsx";
-import { displayName } from "./Rail.tsx";
+import { BranchStage } from "./BranchStage.tsx";
 
 export interface StageProps {
   state: StateResponse;
@@ -15,6 +14,8 @@ export interface StageProps {
   onCopied: (ok: boolean, what?: string) => void;
   refresh: () => void;
   toast: (message: string, kind?: "info" | "fail") => void;
+  onDeleted: () => void;
+  onSelect: (id: string) => void;
 }
 
 export function Stage(props: StageProps) {
@@ -36,17 +37,18 @@ export function Stage(props: StageProps) {
     );
   }
   return (
-    <>
-      <div className="stage__eyebrow">
-        <span className="label">Branch · {displayName(machine)}</span>
-      </div>
-      <div className="stage__title-row">
-        <div className="stage__title-left">
-          <h1 className="stage__title">{displayName(machine)}</h1>
-          <StateChip status={machine.status} />
-        </div>
-      </div>
-      <p className="muted">Branch controls are being wired.</p>
-    </>
+    <BranchStage
+      state={state}
+      machine={machine}
+      checks={props.checks}
+      checksLoading={props.checksLoading}
+      checksError={props.checksError}
+      onRunChecks={props.onRunChecks}
+      onCopied={props.onCopied}
+      refresh={props.refresh}
+      toast={props.toast}
+      onDeleted={props.onDeleted}
+      onSelect={props.onSelect}
+    />
   );
 }

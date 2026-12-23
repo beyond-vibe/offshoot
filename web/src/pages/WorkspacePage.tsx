@@ -24,6 +24,7 @@ export function WorkspacePage({ state, error, refresh }: PageProps) {
   const [checks, setChecks] = useState<Record<string, CheckState>>({});
   const [toast, setToast] = useState<ToastState | null>(null);
   const [forking, setForking] = useState(false);
+  const [pendingId, setPendingId] = useState<string | null>(null);
 
   const showToast = useCallback((message: string, kind: "info" | "fail" = "info") => {
     setToast({ id: Date.now() + Math.random(), message, kind });
@@ -34,10 +35,16 @@ export function WorkspacePage({ state, error, refresh }: PageProps) {
 
   useEffect(() => {
     if (!state) return;
-    if (selectedId && machines.some((m) => m.id === selectedId)) return;
+    if (selectedId) {
+      if (machines.some((m) => m.id === selectedId)) {
+        if (pendingId === selectedId) setPendingId(null);
+        return;
+      }
+      if (pendingId === selectedId) return; // the new branch row has not reached this state snapshot yet
+    }
     const next = state.writerId ?? machines[0]?.id ?? null;
     setSelectedId(next);
-  }, [state, machines, selectedId]);
+  }, [state, machines, selectedId, pendingId]);
 
   const loadChecks = useCallback(async (id: string) => {
     setChecks((prev) => ({ ...prev, [id]: { ...prev[id], loading: true, error: undefined } }));
@@ -77,6 +84,7 @@ export function WorkspacePage({ state, error, refresh }: PageProps) {
     setForking(true);
     try {
       const { id } = await api.fork(forkParent.id);
+      setPendingId(id);
       setSelectedId(id);
       refresh();
       showToast(`Forking ${displayName(forkParent)} → ${id}`);
@@ -160,6 +168,11 @@ export function WorkspacePage({ state, error, refresh }: PageProps) {
             onCopied={handleCopied}
             refresh={refresh}
             toast={showToast}
+            onDeleted={() => {
+              setSelectedId(state.writerId ?? "primary");
+              refresh();
+            }}
+            onSelect={setSelectedId}
           />
         ) : (
           <p className="muted">Select a database.</p>

@@ -107,9 +107,18 @@ export interface EvidenceSummary {
   checksTotal: number;
 }
 
+export interface EventView {
+  id: number;
+  at: string;
+  machineId: string | null;
+  kind: string;
+  data: unknown;
+}
+
 export interface StateResponse {
   writerId: string | null;
   machines: MachineView[];
+  events: EventView[];
   cluster: ClusterInfo;
   load: LoadStats | null;
   evidence: EvidenceSummary | null;

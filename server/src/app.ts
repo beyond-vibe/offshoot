@@ -69,7 +69,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   const staticDir = deps.staticDir === undefined ? join(ROOT, "web/dist") : deps.staticDir;
   const hasStatic = !!staticDir && existsSync(join(staticDir, "index.html"));
   if (hasStatic && staticDir) {
-    void app.register(fastifyStatic, { root: staticDir, prefix: "/", wildcard: false, index: ["index.html"] });
+    void app.register(fastifyStatic, { root: staticDir, prefix: "/", wildcard: true, index: ["index.html"] });
   }
 
   app.setNotFoundHandler((req, reply) => {
