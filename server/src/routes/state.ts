@@ -38,6 +38,12 @@ export function buildMachineViews(deps: AppDeps): MachineView[] {
       bootDiskId: r.bootDiskId ?? undefined,
       dataDiskId: r.dataDiskId ?? undefined,
       networkId: r.networkId ?? undefined,
+      networkName:
+        r.networkId && r.networkId === state.getSetting("network_primary_id")
+          ? "offshoot-primary"
+          : r.networkId && r.networkId === state.getSetting("network_branches_id")
+            ? "offshoot-branches"
+            : undefined,
       portId: r.portId ?? undefined,
       port: r.port ?? undefined,
       address: r.address ?? undefined,
@@ -90,8 +96,20 @@ export function registerStateRoutes(app: FastifyInstance, deps: AppDeps): void {
     } catch {
       evidence = null;
     }
+    const writerId = state.getSetting("writer_machine_id") ?? state.getWriter()?.id ?? null;
+    const writerPort = Number(state.getSetting("writer_port"));
+    const writerHost = config.publicHost;
+    const password = readSecrets(config).pgPassword;
+    const writerDsn =
+      writerPort > 0 && writerHost && password
+        ? `postgres://${encodeURIComponent(config.pgUser)}:${encodeURIComponent(password)}@${writerHost}:${writerPort}/${encodeURIComponent(config.pgDb)}`
+        : undefined;
     const body: StateResponse = {
-      writerId: state.getSetting("writer_machine_id") ?? state.getWriter()?.id ?? null,
+      writerId,
+      writerDsn,
+      writerEndpoint: writerPort > 0 && writerHost ? { host: writerHost, port: writerPort } : undefined,
+      writerBlocked: state.getSetting("writer_blocked") ?? null,
+      writerVerifiedAt: state.getSetting("writer_verified_at"),
       machines,
       events: state.listEvents({ limit: 50 }),
       cluster: await clusterInfo(),

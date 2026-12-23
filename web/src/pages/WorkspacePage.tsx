@@ -24,6 +24,7 @@ export function WorkspacePage({ state, error, refresh }: PageProps) {
   const [checks, setChecks] = useState<Record<string, CheckState>>({});
   const [toast, setToast] = useState<ToastState | null>(null);
   const [forking, setForking] = useState(false);
+  const [reconciling, setReconciling] = useState(false);
   const [pendingId, setPendingId] = useState<string | null>(null);
 
   const showToast = useCallback((message: string, kind: "info" | "fail" = "info") => {
@@ -70,6 +71,7 @@ export function WorkspacePage({ state, error, refresh }: PageProps) {
   const forkReason = useMemo(() => {
     if (!state) return "Loading…";
     if (!writer) return "No primary database yet.";
+    if (state.writerBlocked) return "Writer state is blocked — reconcile first";
     if (state.busy || forking) return "Fork in progress…";
     if (!forkParent) return "Pick a database to fork from.";
     if (forkParent.status !== "running") return `${displayName(forkParent)} is ${forkParent.status} — pick a running database`;
@@ -95,6 +97,19 @@ export function WorkspacePage({ state, error, refresh }: PageProps) {
       setForking(false);
     }
   }, [forkParent, forkReason, refresh, showToast]);
+
+  const handleReconcile = useCallback(async () => {
+    setReconciling(true);
+    try {
+      const res = await api.reconcile();
+      refresh();
+      showToast(res.writerOk ? `Reconcile: writer verified${res.writerBlocked ? "" : ""}` : `Reconcile: writer still blocked — ${res.writerBlocked ?? "see banner"}`, res.writerOk ? "info" : "fail");
+    } catch (e) {
+      showToast(errorMessage(e), "fail");
+    } finally {
+      setReconciling(false);
+    }
+  }, [refresh, showToast]);
 
   const handleCopied = useCallback(
     (ok: boolean, what = "Copied") => showToast(ok ? `${what} to clipboard` : "Could not copy — select and copy manually", ok ? "info" : "fail"),
@@ -155,6 +170,17 @@ export function WorkspacePage({ state, error, refresh }: PageProps) {
         forkBusy={forking}
       />
       <section className="stage">
+        {state.writerBlocked && (
+          <div className="writer-blocked" role="alert">
+            <div>
+              <span className="label">Writer blocked</span>
+              <p className="mono">{state.writerBlocked}</p>
+            </div>
+            <button type="button" className="btn btn--ghost btn--sm" onClick={() => void handleReconcile()} disabled={reconciling || state.busy}>
+              {reconciling ? "Reconciling…" : "Reconcile"}
+            </button>
+          </div>
+        )}
         {selected ? (
           <Stage
             state={state}

@@ -56,7 +56,7 @@ async function makeApp(opts: { sql?: Partial<SqlOps>; seed?: boolean } = {}) {
   const config = loadConfig({ OFFSHOOT_DATA_DIR: ".offshoot", OFFSHOOT_PUBLIC_HOST: "203.0.113.10" }, root);
   const state = new State(openDb(":memory:"));
   const ops = new FakeOps();
-  const sql = fakeSql(opts.sql);
+  const sql = fakeSql(opts.sql, ops);
   const mutex = new Mutex();
   const deps = { config, state, ops, sql, mutex };
   await provisionPrimary(deps);

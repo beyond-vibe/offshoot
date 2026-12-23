@@ -22,6 +22,7 @@ export interface MachineView {
   bootDiskId?: string;
   dataDiskId?: string;
   networkId?: string;
+  networkName?: string;
   portId?: string;
   port?: number;
   address?: string;
@@ -117,6 +118,11 @@ export interface EventView {
 
 export interface StateResponse {
   writerId: string | null;
+  /** Canonical writer DSN from the stable writer port. Only the loopback operator UI receives this (see T22g for on-demand copy). */
+  writerDsn?: string;
+  writerEndpoint?: { host: string; port: number };
+  writerBlocked?: string | null;
+  writerVerifiedAt?: string;
   machines: MachineView[];
   events: EventView[];
   cluster: ClusterInfo;

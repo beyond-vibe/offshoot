@@ -41,8 +41,12 @@ export async function provisionPrimary(deps: ProvisionDeps): Promise<{ machine: 
     try {
       const m = await ops.getMachine(existing.machineId);
       if (m.phase === "running" || m.phase === "paused") {
-        if (!existing.isWriter) state.setWriter("primary");
-        state.setSetting("writer_machine_id", "primary");
+        const currentWriterId = state.getSetting("writer_machine_id") ?? state.getWriter()?.id;
+        if (!currentWriterId) {
+          state.setWriter("primary");
+          state.setSetting("writer_machine_id", "primary");
+        }
+        // Never move the writer back to primary here: promotion and reconcile own the writer pointer.
         return { machine: state.getMachine("primary") ?? existing, created: false };
       }
     } catch {

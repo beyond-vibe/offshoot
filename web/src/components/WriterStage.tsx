@@ -38,7 +38,7 @@ export function WriterStage(props: {
   return (
     <>
       <div className="stage__eyebrow">
-        <span className="label">Writer · Postgres 17 · primary network</span>
+        <span className="label">Writer · Postgres 17 · {machine.networkName ?? "network unknown"}</span>
       </div>
       <div className="stage__title-row">
         <div className="stage__title-left">
@@ -47,11 +47,12 @@ export function WriterStage(props: {
           <StateChip status={machine.status} />
         </div>
         <div className="stage__title-actions">
-          {machine.dsn && (
+          {state.writerDsn && (
             <button
               type="button"
               className="btn btn--ghost btn--sm"
-              onClick={async () => onCopied(await copyText(machine.dsn ?? ""), "DSN copied")}
+              title="Copy the stable writer DSN (canonical endpoint)"
+              onClick={async () => onCopied(await copyText(state.writerDsn ?? ""), "Writer DSN copied")}
             >
               Copy DSN
             </button>
@@ -111,11 +112,13 @@ export function WriterStage(props: {
 
       <p className="stage__note">SQL runs on branches only. The writer stays read-only here.</p>
 
-      {machine.dsn && (
+      {state.writerEndpoint && (
         <div className="dsn-line mono">
-          <span className="label">DSN</span>
-          <code className="dsn-line__code">{machine.dsn.replace(/:[^:@/]+@/, ":••••••@")}</code>
-          <span className="muted">password hidden — Copy DSN copies the full string</span>
+          <span className="label">Writer DSN</span>
+          <code className="dsn-line__code">
+            postgres://{encodeURIComponent("postgres")}:••••••@{state.writerEndpoint.host}:{state.writerEndpoint.port}/appdb
+          </code>
+          <span className="muted">stable writer port — Copy DSN copies the full string</span>
         </div>
       )}
     </>

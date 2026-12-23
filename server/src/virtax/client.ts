@@ -55,6 +55,7 @@ export interface VxPort {
   address: string;
   port: number;
   range?: string;
+  to?: { machineId: string; net: string; port: number };
 }
 export interface VxSecretStore {
   id: string;
@@ -110,6 +111,7 @@ export interface VirtaxOps {
   allocatePort(input: { range: string; machineId: string; net: string; port: number; name: string }): Promise<VxPort>;
   pointPort(portId: string, target: { machineId: string; net: string; port: number }): Promise<VxPort>;
   releasePort(portId: string): Promise<void>;
+  getPort(portId: string): Promise<VxPort>;
   listPorts(): Promise<VxPort[]>;
   listPoints(): Promise<VxPoint[]>;
   getPoint(pointId: string): Promise<VxPoint>;
@@ -135,7 +137,15 @@ function mapPoint(p: Point): VxPoint {
 }
 
 function mapPort(p: PublicPort): VxPort {
-  return { id: p.id, name: p.name, address: p.address, port: p.port, range: p.range };
+  const to = p.to as { machine?: string; net?: string; port?: number } | undefined;
+  return {
+    id: p.id,
+    name: p.name,
+    address: p.address,
+    port: p.port,
+    range: p.range,
+    to: to?.machine ? { machineId: to.machine, net: to.net ?? "", port: to.port ?? 0 } : undefined,
+  };
 }
 
 function mapImage(img: OciImage): VxImage {
@@ -330,6 +340,10 @@ export function createVirtaxOps(client: SdkClient): VirtaxOps {
 
     async releasePort(portId) {
       await ignoreMissing(() => client.port.release(portId as PortId));
+    },
+
+    async getPort(portId) {
+      return wrap(async () => mapPort(await client.port.get(portId as PortId)));
     },
 
     async listPorts() {

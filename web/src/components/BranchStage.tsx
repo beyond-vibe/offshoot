@@ -47,19 +47,23 @@ export function BranchStage(props: {
     return chain;
   }, [state.machines, machine]);
 
+  const blocked = state.writerBlocked ?? null;
   const busy = state.busy || working;
   const isBranch = machine.kind === "branch";
   const hasChildren = machine.children.length > 0;
   const name = machine.id;
 
-  const promoteReason = busy ? "Operation in progress…" : machine.status !== "running" ? `${name} is ${machine.status} — only a running database can be promoted` : null;
+  const blockedReason = blocked ? "Writer state is blocked — reconcile first" : null;
+  const promoteReason = blockedReason ?? (busy ? "Operation in progress…" : machine.status !== "running" ? `${name} is ${machine.status} — only a running database can be promoted` : null);
 
   let hibernateReason: string | null = null;
-  if (busy) hibernateReason = "Operation in progress…";
+  if (blockedReason) hibernateReason = blockedReason;
+  else if (busy) hibernateReason = "Operation in progress…";
   else if (machine.status !== "running") hibernateReason = `${name} is ${machine.status}`;
 
   let resetReason: string | null = null;
   if (!isBranch) resetReason = "The primary has no origin point";
+  else if (blockedReason) resetReason = blockedReason;
   else if (busy) resetReason = "Operation in progress…";
   else if (machine.status === "failed") resetReason = "A failed fork was cleaned up; delete it instead";
   else if (machine.status !== "running" && machine.status !== "hibernated") resetReason = `${name} is ${machine.status}`;
@@ -67,6 +71,7 @@ export function BranchStage(props: {
 
   let deleteReason: string | null = null;
   if (!isBranch) deleteReason = "The primary cannot be deleted";
+  else if (blockedReason) deleteReason = blockedReason;
   else if (busy) deleteReason = "Operation in progress…";
   else if (machine.status === "creating" || machine.status === "promoting" || machine.status === "deleting") deleteReason = `${name} is ${machine.status}; wait for it to finish`;
   else if (hasChildren) deleteReason = `Has branches forked from it (${machine.children.join(", ")}); delete them first`;
@@ -121,8 +126,8 @@ export function BranchStage(props: {
   const dialogBody =
     dialog === "promote" ? (
       <p>
-        The stable writer endpoint will point at this branch. The old writer keeps running as a branch on a new port. Queries on this branch&apos;s own port stay
-        unchanged.
+        The stable writer endpoint will point at this branch. The old writer keeps running as an isolated branch on a new port. Queries on the old writer&apos;s
+        own port are not merged: writes made there after the switch stay on the old branch, never on the new writer.
       </p>
     ) : dialog === "reset" ? (
       <p>
@@ -138,7 +143,7 @@ export function BranchStage(props: {
     <>
       <div className="stage__eyebrow">
         <span className="label">
-          Lineage /{" "}
+          {machine.networkName ? `${machine.networkName} · ` : ""}Lineage /{" "}
           {ancestors.map((a) => (
             <span key={a.id}>
               <button type="button" className="crumb" onClick={() => onSelect(a.id)}>
@@ -159,12 +164,17 @@ export function BranchStage(props: {
         </div>
         <div className="stage__title-actions">
           {machine.dsn && (
-            <button type="button" className="btn btn--ghost btn--sm" onClick={async () => onCopied(await copyText(machine.dsn ?? ""), "DSN copied")}>
+            <button
+              type="button"
+              className="btn btn--ghost btn--sm"
+              title="Copy this branch's own-port DSN (private endpoint, not the writer endpoint)"
+              onClick={async () => onCopied(await copyText(machine.dsn ?? ""), "Branch DSN copied")}
+            >
               Copy DSN
             </button>
           )}
           {machine.status === "hibernated" ? (
-            <button type="button" className="btn btn--ghost btn--sm" onClick={() => void simple("wake")} disabled={busy} title={busy ? "Operation in progress…" : undefined}>
+            <button type="button" className="btn btn--ghost btn--sm" onClick={() => void simple("wake")} disabled={busy || !!blocked} title={blockedReason ?? (busy ? "Operation in progress…" : undefined)}>
               {working ? "Waking…" : "Wake"}
             </button>
           ) : isBranch ? (
@@ -215,7 +225,7 @@ export function BranchStage(props: {
           <section className="checks panel" aria-label="Proof">
             <div className="checks__head">
               <span className="label">Proof</span>
-              <button type="button" className="btn btn--ghost btn--sm" onClick={() => void simple("wake")} disabled={busy}>
+              <button type="button" className="btn btn--ghost btn--sm" onClick={() => void simple("wake")} disabled={busy || !!blocked} title={blockedReason ?? undefined}>
                 {working ? "Waking…" : "Wake"}
               </button>
             </div>
@@ -239,8 +249,9 @@ export function BranchStage(props: {
         <EventsPanel events={state.events} machineId={machine.id} />
       </div>
 
-      {machine.status === "running" && (
-        <SqlConsole machineId={machine.id} onRan={onRunChecks} toast={toast} />
+      {machine.status === "running" && !blocked && <SqlConsole machineId={machine.id} onRan={onRunChecks} toast={toast} />}
+      {machine.status === "running" && blocked && (
+        <p className="stage__note">Writer state is blocked — SQL is paused until reconcile verifies the stable writer port.</p>
       )}
       {asleep && <p className="stage__note">Branch is asleep. Wake it to run checks and SQL.</p>}
       {machine.status === "failed" && (

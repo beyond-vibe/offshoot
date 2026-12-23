@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import { requireReady, type AppDeps } from "../app.ts";
+import { assertWriterNotBlocked, requireReady, type AppDeps } from "../app.ts";
 import { OffshootError } from "../errors.ts";
 import { parseWith } from "../http.ts";
 import { branchCreate } from "../../../shared/src/schemas.ts";
@@ -10,6 +10,7 @@ export function registerBranchRoutes(app: FastifyInstance, deps: AppDeps): void 
   app.post("/api/branches", async (request, reply) => {
     const ready = requireReady(deps);
     const body = parseWith(branchCreate, request.body ?? {});
+    assertWriterNotBlocked(ready.state);
     if (deps.mutex.isBusy()) throw new OffshootError("busy", "a branch operation is already running", 409);
     const forkDeps = { ops: ready.ops, state: ready.state, config: ready.config, sql: ready.sql };
     assertForkable(forkDeps, body.parentId);

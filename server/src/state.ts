@@ -246,19 +246,50 @@ export class State {
     return row ? toRecord(row) : undefined;
   }
 
-  setWriter(id: string): void {
-    const target = this.getMachine(id);
-    if (!target) throw new Error(`no machine ${id}`);
-    const tx = this.db.prepare("BEGIN");
+  transaction<T>(fn: () => T): T {
+    this.db.prepare("BEGIN").run();
     try {
-      tx.run();
-      this.db.prepare("UPDATE machines SET is_writer = 0").run();
-      this.db.prepare("UPDATE machines SET is_writer = 1 WHERE id = ?").run(id);
+      const out = fn();
       this.db.prepare("COMMIT").run();
+      return out;
     } catch (e) {
       this.db.prepare("ROLLBACK").run();
       throw e;
     }
+  }
+
+  private writeFlag(id: string): void {
+    this.db.prepare("UPDATE machines SET is_writer = 0").run();
+    this.db.prepare("UPDATE machines SET is_writer = 1 WHERE id = ?").run(id);
+  }
+
+  setWriter(id: string): void {
+    const target = this.getMachine(id);
+    if (!target) throw new Error(`no machine ${id}`);
+    this.transaction(() => this.writeFlag(id));
+  }
+
+  /** Atomically records a completed promotion: old writer's new own port, target as writer, settings. */
+  commitPromotion(input: {
+    targetId: string;
+    oldWriterId: string;
+    freshPort: { id: string; port: number; address: string };
+    promotedAt: string;
+  }): void {
+    const target = this.getMachine(input.targetId);
+    const old = this.getMachine(input.oldWriterId);
+    if (!target || !old) throw new Error("commitPromotion: machine row missing");
+    this.transaction(() => {
+      this.db
+        .prepare("UPDATE machines SET is_writer = 0, port_id = ?, port = ?, address = ? WHERE id = ?")
+        .run(input.freshPort.id, input.freshPort.port, input.freshPort.address, input.oldWriterId);
+      this.db.prepare("UPDATE machines SET is_writer = 0").run();
+      this.db.prepare("UPDATE machines SET is_writer = 1, status = 'running', promoted_at = ?, error = NULL WHERE id = ?").run(input.promotedAt, input.targetId);
+      this.setSetting("writer_machine_id", input.targetId);
+      this.deleteSetting("promote_intent");
+      this.deleteSetting("writer_blocked");
+      this.setSetting("writer_verified_at", new Date().toISOString());
+    });
   }
 
   deleteMachine(id: string): void {

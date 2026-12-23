@@ -1023,3 +1023,22 @@
 .instrument__sub--warn {
   color: #f1c9a0;
 }
+
+.writer-blocked {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: var(--s-4);
+  padding: 12px 14px;
+  border: 1px solid var(--fail);
+  background: var(--fail-bg);
+}
+
+.writer-blocked p {
+  margin-top: 4px;
+  color: var(--fail);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}

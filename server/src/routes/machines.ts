@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
-import { requireReady, type AppDeps, type ReadyDeps } from "../app.ts";
+import { assertWriterNotBlocked, requireReady, type AppDeps, type ReadyDeps } from "../app.ts";
 import { OffshootError } from "../errors.ts";
+import { BusyError } from "../mutex.ts";
 import { parseWith } from "../http.ts";
 import { machineIdParam, sqlRequest } from "../../../shared/src/schemas.ts";
 import {
@@ -43,6 +44,7 @@ export function registerMachineRoutes(app: FastifyInstance, deps: AppDeps): void
     const { id } = parseWith(machineIdParam, request.params);
     const body = parseWith(sqlRequest, request.body ?? {});
     const state = ready.state;
+    assertWriterNotBlocked(state);
     const m = state.getMachine(id);
     if (!m) throw new OffshootError("no-such-machine", `no machine ${id}`, 404);
     if (m.isWriter || writerId(state) === id) {
@@ -53,8 +55,9 @@ export function registerMachineRoutes(app: FastifyInstance, deps: AppDeps): void
     }
     const text = normalizeSql(body.sql);
     const started = performance.now();
+    let res;
     try {
-      const res = await ready.sql.run(m.port, text, 10_000);
+      res = await deps.mutex.run(() => ready.sql.run(m.port!, text, 10_000));
       const durationMs = Math.round(performance.now() - started);
       state.addSqlRun({ machineId: id, sql: text, durationMs, rowCount: res.rowCount, ok: true });
       state.addEvent({ machineId: id, kind: "sql.ran", data: { durationMs, rowCount: res.rowCount, command: res.command } });
@@ -66,6 +69,7 @@ export function registerMachineRoutes(app: FastifyInstance, deps: AppDeps): void
         durationMs,
       };
     } catch (e) {
+      if (e instanceof BusyError) throw e;
       const durationMs = Math.round(performance.now() - started);
       const message = (e as Error).message || "SQL failed";
       state.addSqlRun({ machineId: id, sql: text, durationMs, rowCount: null, ok: false, error: message.slice(0, 500) });
@@ -77,24 +81,28 @@ export function registerMachineRoutes(app: FastifyInstance, deps: AppDeps): void
   app.post("/api/machines/:id/hibernate", async (request) => {
     const ready = requireReady(deps);
     const { id } = parseWith(machineIdParam, request.params);
+    assertWriterNotBlocked(ready.state);
     return deps.mutex.run(() => hibernateBranch(forkDeps(ready), id));
   });
 
   app.post("/api/machines/:id/wake", async (request) => {
     const ready = requireReady(deps);
     const { id } = parseWith(machineIdParam, request.params);
+    assertWriterNotBlocked(ready.state);
     return deps.mutex.run(() => wakeBranch(forkDeps(ready), id));
   });
 
   app.post("/api/machines/:id/promote", async (request) => {
     const ready = requireReady(deps);
     const { id } = parseWith(machineIdParam, request.params);
+    assertWriterNotBlocked(ready.state);
     return deps.mutex.run(() => promoteBranch(forkDeps(ready), id));
   });
 
   app.post("/api/machines/:id/reset", async (request, reply) => {
     const ready = requireReady(deps);
     const { id } = parseWith(machineIdParam, request.params);
+    assertWriterNotBlocked(ready.state);
     if (deps.mutex.isBusy()) throw new OffshootError("busy", "a branch operation is already running", 409);
     assertResettable(ready.state, id);
     void deps.mutex
@@ -108,6 +116,7 @@ export function registerMachineRoutes(app: FastifyInstance, deps: AppDeps): void
   app.delete("/api/machines/:id", async (request, reply) => {
     const ready = requireReady(deps);
     const { id } = parseWith(machineIdParam, request.params);
+    assertWriterNotBlocked(ready.state);
     await deps.mutex.run(() => deleteBranch(forkDeps(ready), id));
     return reply.status(204).send();
   });

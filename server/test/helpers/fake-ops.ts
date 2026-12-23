@@ -130,23 +130,44 @@ export class FakeOps implements VirtaxOps {
   async allocatePort(input: { range: string; machineId: string; net: string; port: number; name: string }): Promise<VxPort> {
     this.calls.push(`allocatePort:${input.machineId}`);
     this.check("allocatePort");
-    const p: VxPort = { id: `prt_${++this.seq}`, name: input.name, address: "203.0.113.10", port: 31000 + this.seq, range: input.range };
+    this.check("allocatePort:" + input.machineId);
+    const p: VxPort = {
+      id: `prt_${++this.seq}`,
+      name: input.name,
+      address: "203.0.113.10",
+      port: 31000 + this.seq,
+      range: input.range,
+      to: { machineId: input.machineId, net: input.net, port: input.port },
+    };
     this.ports.set(p.id, p);
+    this.portTargets.set(p.id, input.machineId);
     return p;
   }
 
   async pointPort(portId: string, target: { machineId: string; net: string; port: number }): Promise<VxPort> {
     this.calls.push(`pointPort:${portId}->${target.machineId}`);
+    this.check("pointPort");
     const p = this.ports.get(portId);
     if (!p) throw new Error(`no port ${portId}`);
+    p.to = { machineId: target.machineId, net: target.net, port: target.port };
     this.portTargets.set(portId, target.machineId);
     return p;
   }
 
   async releasePort(portId: string): Promise<void> {
     this.calls.push(`releasePort:${portId}`);
+    this.check("releasePort:" + portId);
+    this.check("releasePort");
     this.ports.delete(portId);
     this.removed.push(portId);
+  }
+
+  async getPort(portId: string): Promise<VxPort> {
+    this.calls.push(`getPort:${portId}`);
+    this.check("getPort");
+    const p = this.ports.get(portId);
+    if (!p) throw new Error(`no port ${portId}`);
+    return p;
   }
 
   async listPorts(): Promise<VxPort[]> {
@@ -216,10 +237,17 @@ export class FakeOps implements VirtaxOps {
   async close(): Promise<void> {}
 }
 
-export function fakeSql(overrides: Partial<SqlOps> = {}): SqlOps & { waited: number[] } {
+export function fakeSql(overrides: Partial<SqlOps> = {}, ops?: FakeOps): SqlOps & { waited: number[]; markers: Map<string, string> } {
   const waited: number[] = [];
+  const markers = new Map<string, string>();
+  const machineAt = (port: number): string | undefined => {
+    if (!ops) return undefined;
+    for (const p of ops.ports.values()) if (p.port === port) return p.to?.machineId;
+    return undefined;
+  };
   return {
     waited,
+    markers,
     waitReady: async (port: number) => {
       waited.push(port);
       if (overrides.waitReady) await overrides.waitReady(port, 0);
@@ -229,6 +257,18 @@ export function fakeSql(overrides: Partial<SqlOps> = {}): SqlOps & { waited: num
       return { command: "SELECT", columns: [], rows: [], rowCount: 0 };
     },
     query: async <T extends Record<string, unknown>>(port: number, sql: string, params?: unknown[], timeoutMs?: number): Promise<T[]> => {
+      // Machine marker routing shared by promotion tests: keyed by the machine the port currently targets.
+      const marker = /^ALTER SYSTEM SET offshoot\.marker = '([0-9a-f]+)'$/.exec(sql);
+      if (marker) {
+        const machineId = machineAt(port);
+        if (machineId) markers.set(machineId, marker[1]!);
+        return [] as unknown as T[];
+      }
+      if (sql === "SELECT pg_reload_conf()") return [{ pg_reload_conf: true }] as unknown as T[];
+      if (sql.includes("current_setting('offshoot.marker'")) {
+        const machineId = machineAt(port);
+        return [{ marker: machineId ? (markers.get(machineId) ?? "") : "" }] as unknown as T[];
+      }
       if (overrides.query) return overrides.query<T>(port, sql, params, timeoutMs);
       return [
         {

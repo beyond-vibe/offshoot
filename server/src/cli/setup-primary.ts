@@ -5,6 +5,7 @@ import { openDb } from "../db.ts";
 import { State } from "../state.ts";
 import { connectVirtax, createVirtaxOps } from "../virtax/client.ts";
 import { provisionPrimary } from "../virtax/provision.ts";
+import { reconcile } from "../virtax/branches.ts";
 import { createPgOps, readFacts } from "../services/checks.ts";
 import { formatInt } from "../services/checks.ts";
 
@@ -31,6 +32,10 @@ async function main(): Promise<void> {
     const { machine, created } = await provisionPrimary({ ops, state, config, sql });
     console.log(
       `${created ? "created" : "exists"}: primary machine ${machine.machineId} on port ${machine.port}; writer port ${state.getSetting("writer_port")}`,
+    );
+    const rec = await reconcile({ ops, state });
+    console.log(
+      `reconcile: writer ${state.getSetting("writer_machine_id") ?? "?"} ${rec.writerOk ? "verified" : "BLOCKED"}${rec.writerBlocked ? ` (${rec.writerBlocked})` : ""}; checked ${rec.checked}, marked failed ${rec.markedFailed}`,
     );
 
     if (state.getSetting("seeded") !== "1") {

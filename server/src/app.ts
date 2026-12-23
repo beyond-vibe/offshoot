@@ -29,6 +29,11 @@ export interface ReadyDeps extends AppDeps {
   sql: SqlOps;
 }
 
+export function assertWriterNotBlocked(state: State): void {
+  const reason = state.getSetting("writer_blocked");
+  if (reason) throw new OffshootError("writer-blocked", `Writer state is blocked: ${reason}. Run reconcile.`, 409);
+}
+
 export function requireReady(deps: AppDeps): ReadyDeps {
   if (!deps.ops) throw new OffshootError("not-configured", "VIRTAX_API and VIRTAX_API_KEY are required to reach the virtax cluster", 503);
   if (!deps.sql) throw new OffshootError("not-configured", "Postgres endpoint is not configured; run pnpm setup:primary", 503);

@@ -142,10 +142,18 @@ async function main(): Promise<void> {
     if (state.getSetting("seeded") !== "1" || !expectedTotal) throw new Error("primary is not seeded; run pnpm setup:primary first");
 
     const writer = state.getWriter();
-    if (!writer || writer.status !== "running" || !writer.port || !writer.machineId) {
+    const writerPortId = state.getSetting("writer_port_id");
+    const canonicalWriterPort = Number(state.getSetting("writer_port"));
+    if (!writer || writer.status !== "running" || !writer.machineId || !writerPortId || !Number.isFinite(canonicalWriterPort) || canonicalWriterPort <= 0) {
       throw new Error("no running writer; start the primary or promote a running branch first");
     }
-    const writerPort = writer.port;
+    const writerPort = canonicalWriterPort;
+    const liveWriterPort = await ops.getPort(writerPortId).catch(() => null);
+    if (!liveWriterPort || liveWriterPort.to?.machineId !== writer.machineId) {
+      throw new Error(
+        `writer state is inconsistent: stable writer port ${writerPortId} targets ${liveWriterPort?.to?.machineId ?? "unknown"}, local writer is ${writer.id} (${writer.machineId}); run reconcile before measuring`,
+      );
+    }
     log(`run ${runId} against writer ${writer.id} (machine ${writer.machineId}, port ${writerPort})`);
 
     // fixture facts before the baseline

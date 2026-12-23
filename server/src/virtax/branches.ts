@@ -1,7 +1,8 @@
+import { randomBytes } from "node:crypto";
 import type { MachineRecord, State } from "../state.ts";
 import type { Config } from "../config.ts";
 import { OffshootError } from "../errors.ts";
-import { readFacts, readStartTime, buildChecks, type SqlOps } from "../services/checks.ts";
+import { readFacts, readStartTime, readMarker, setMarker, waitMarker, buildChecks, type SqlOps } from "../services/checks.ts";
 import type { Check, ChecksResponse, Timings } from "../../../shared/src/types.ts";
 import { MAX_BRANCHES, NETWORK_BRANCHES, PGDATA_MOUNT, PG_PORT } from "../../../shared/src/constants.ts";
 import type { VirtaxOps, VxPoint } from "./client.ts";
@@ -30,6 +31,11 @@ const shortSuffix = () => Math.random().toString(36).slice(2, 6);
 function asOffshootError(e: unknown): OffshootError {
   if (e instanceof OffshootError) return e;
   return new OffshootError("virtax-unknown", (e as Error)?.message ?? String(e), 502);
+}
+
+function assertStateNotBlocked(state: State): void {
+  const reason = state.getSetting("writer_blocked");
+  if (reason) throw new OffshootError("writer-blocked", `Writer state is blocked: ${reason}. Run reconcile.`, 409);
 }
 
 export function activeBranchCount(state: State): number {
@@ -168,6 +174,7 @@ export function assertForkable(deps: Pick<ForkDeps, "state" | "config">, parentI
 
 export async function forkBranch(deps: ForkDeps, options: ForkOptions = {}): Promise<MachineRecord> {
   const { ops, state } = deps;
+  assertStateNotBlocked(state);
   const parent = assertForkable(deps, options.parentId);
 
   const id = options.id ?? newBranchId((candidate) => !!state.getMachine(candidate));
@@ -218,6 +225,7 @@ export async function forkBranch(deps: ForkDeps, options: ForkOptions = {}): Pro
 
 export async function hibernateBranch(deps: ForkDeps, id: string): Promise<MachineRecord> {
   const { ops, state } = deps;
+  assertStateNotBlocked(state);
   const m = mustMachine(state, id);
   assertBranchNotWriter(state, m, "hibernate");
   if (m.status === "hibernated") return m;
@@ -240,6 +248,7 @@ export async function hibernateBranch(deps: ForkDeps, id: string): Promise<Machi
 
 export async function wakeBranch(deps: ForkDeps, id: string): Promise<MachineRecord> {
   const { ops, state, sql } = deps;
+  assertStateNotBlocked(state);
   const m = mustMachine(state, id);
   if (m.kind !== "branch") throw new OffshootError("primary-protected", "the primary is not hibernated", 409);
   if (m.status === "running") return m;
@@ -267,8 +276,24 @@ export interface PromoteResult {
   previousWriter: MachineRecord;
 }
 
+function blockWriter(state: State, reason: string, machineId?: string | null): void {
+  state.setSetting("writer_blocked", reason);
+  state.addEvent({ machineId: machineId ?? null, kind: "writer.blocked", data: { reason } });
+}
+
+function writerPortOf(state: State): { portId: string; portNumber: number } {
+  const portId = state.getSetting("writer_port_id");
+  const portNumber = Number(state.getSetting("writer_port"));
+  if (!portId || !Number.isFinite(portNumber) || portNumber <= 0) {
+    throw new OffshootError("invalid-state", "writer_port_id / writer_port setting is missing", 500);
+  }
+  return { portId, portNumber };
+}
+
 export async function promoteBranch(deps: ForkDeps, id: string): Promise<PromoteResult> {
   const { ops, state, config, sql } = deps;
+  assertStateNotBlocked(state);
+
   const target = mustMachine(state, id);
   const oldWriterId = writerIdOf(state);
   if (target.isWriter || oldWriterId === target.id) throw new OffshootError("already-writer", `${target.name} is already the writer`, 409);
@@ -277,19 +302,51 @@ export async function promoteBranch(deps: ForkDeps, id: string): Promise<Promote
   }
   if (!oldWriterId) throw new OffshootError("no-primary", "no writer is recorded", 409);
   const oldWriter = mustMachine(state, oldWriterId);
-  if (oldWriter.status !== "running" || !oldWriter.machineId) {
+  if (oldWriter.status !== "running" || !oldWriter.machineId || !oldWriter.port) {
     throw new OffshootError("writer-not-running", `the current writer ${oldWriter.name} is ${oldWriter.status}`, 409);
   }
-  const writerPortId = state.getSetting("writer_port_id");
-  if (!writerPortId) throw new OffshootError("invalid-state", "writer_port_id setting is missing", 500);
+  const { portId: writerPortId, portNumber: writerPortNumber } = writerPortOf(state);
+
+  // Preflight: the stable writer port must actually reach the recorded old writer.
+  let livePort;
+  try {
+    livePort = await ops.getPort(writerPortId);
+  } catch (e) {
+    const reason = `cannot read the stable writer port from virtax: ${(e as Error).message}`;
+    blockWriter(state, reason, oldWriter.id);
+    throw new OffshootError("writer-blocked", `Writer state is blocked: ${reason}. Run reconcile.`, 409);
+  }
+  if (!livePort.to || livePort.to.machineId !== oldWriter.machineId) {
+    const reason = `stable writer port ${writerPortId} points at ${livePort.to?.machineId ?? "nothing"}, local writer is ${oldWriter.id}`;
+    blockWriter(state, reason, oldWriter.id);
+    throw new OffshootError("writer-blocked", `Writer state is blocked: ${reason}. Run reconcile.`, 409);
+  }
+  await sql.waitReady(writerPortNumber, 10_000);
+  const ownMarker = await readMarker(sql, oldWriter.port);
+  const stableMarker = await readMarker(sql, writerPortNumber);
+  if (stableMarker !== ownMarker) {
+    const reason = "the stable writer port and the old writer's own port answer with different machine identities";
+    blockWriter(state, reason, oldWriter.id);
+    throw new OffshootError("writer-blocked", `Writer state is blocked: ${reason}. Run reconcile.`, 409);
+  }
 
   state.addEvent({ machineId: target.id, kind: "promote.started", data: { previousWriterId: oldWriter.id, writerPortId } });
   state.updateMachine(target.id, { status: "promoting", error: null });
 
+  const token = randomBytes(12).toString("hex");
   let freshPort: Awaited<ReturnType<VirtaxOps["allocatePort"]>> | undefined;
   let pointed = false;
+  let attempted = false;
+
   try {
-    // 1. give the old writer its own port so it stays reachable as a branch
+    // 0. put a unique machine marker on the target so SQL through a port can prove which machine it reached
+    await setMarker(sql, target.port, token);
+    if ((await readMarker(sql, writerPortNumber)) === token) {
+      throw new OffshootError("promote-verify-failed", "the stable writer port already reaches the target before the switch", 500);
+    }
+
+    // 1. give the old writer its own port and prove that port reaches the old writer
+    attempted = true;
     freshPort = await ops.allocatePort({
       range: config.portRange,
       machineId: oldWriter.machineId,
@@ -297,51 +354,101 @@ export async function promoteBranch(deps: ForkDeps, id: string): Promise<Promote
       port: PG_PORT,
       name: `${branchMachineName(target.id)}-demoted`,
     });
+    const freshInfo = await ops.getPort(freshPort.id);
+    if (!freshInfo.to || freshInfo.to.machineId !== oldWriter.machineId) {
+      throw new OffshootError("promote-verify-failed", "the old writer's new port does not target the old writer", 502);
+    }
     await sql.waitReady(freshPort.port, 15_000);
+    if ((await readMarker(sql, freshPort.port)) !== ownMarker) {
+      throw new OffshootError("promote-verify-failed", "the old writer's new port reaches a different machine than the old writer", 502);
+    }
 
-    // 2. point the stable writer port at the promoted branch
+    // 2. persist switch intent before touching the stable writer port
+    state.setSetting(
+      "promote_intent",
+      JSON.stringify({
+        targetId: target.id,
+        oldWriterId: oldWriter.id,
+        writerPortId,
+        targetMachineId: target.machineId,
+        oldWriterMachineId: oldWriter.machineId,
+        freshPort: { id: freshPort.id, port: freshPort.port, address: freshPort.address },
+        token,
+        startedAt: new Date().toISOString(),
+      }),
+    );
+
+    // 3. switch the stable writer port and verify both the control-plane target and the SQL connection identity
     await ops.pointPort(writerPortId, { machineId: target.machineId, net: "eth0", port: PG_PORT });
     pointed = true;
-
-    // 3. verify Postgres answers through the stable writer port
-    const writerPortNumber = Number(state.getSetting("writer_port"));
-    if (!writerPortNumber) throw new OffshootError("invalid-state", "writer_port setting is missing", 500);
+    const readback = await ops.getPort(writerPortId);
+    if (!readback.to || readback.to.machineId !== target.machineId) {
+      throw new OffshootError("promote-verify-failed", "the stable writer port does not point at the target after the switch", 502);
+    }
     await sql.waitReady(writerPortNumber, 15_000);
+    const seen = await waitMarker(sql, writerPortNumber, token, 4000);
+    if (seen !== token) {
+      throw new OffshootError("promote-verify-failed", "the connection through the stable writer port is not the promoted machine", 502);
+    }
   } catch (e) {
     const err = asOffshootError(e);
-    if (pointed && oldWriter.machineId) {
-      await ops.pointPort(writerPortId, { machineId: oldWriter.machineId, net: "eth0", port: PG_PORT }).catch(() => {});
+    if (!attempted) {
+      if (freshPort) await ops.releasePort(freshPort.id).catch(() => {});
+      state.updateMachine(target.id, { status: "running", error: `${err.code}: ${err.message}`.slice(0, 1000) });
+      state.addEvent({ machineId: target.id, kind: "promote.failed", data: { code: err.code, message: err.message, rolledBack: true } });
+      throw err;
     }
+
+    // Try to put the stable writer port back on the old writer and prove it with the old identity.
+    let rolledBack = true;
+    let rollbackError = "";
+    if (pointed) {
+      try {
+        await ops.pointPort(writerPortId, { machineId: oldWriter.machineId, net: "eth0", port: PG_PORT });
+        const rb = await ops.getPort(writerPortId);
+        if (!rb.to || rb.to.machineId !== oldWriter.machineId) throw new Error("port readback does not match the old writer");
+        await sql.waitReady(writerPortNumber, 10_000);
+        const rbMarker = await waitMarker(sql, writerPortNumber, ownMarker, 4000);
+        if (rbMarker !== ownMarker) throw new Error("connection identity through the stable writer port is not the old writer");
+      } catch (re) {
+        rolledBack = false;
+        rollbackError = (re as Error).message;
+      }
+    }
+
+    if (!rolledBack) {
+      const reason = `promotion rollback failed (${err.code}: ${err.message}); rollback: ${rollbackError}; stable writer port state is unknown`;
+      blockWriter(state, reason, target.id);
+      state.updateMachine(target.id, { status: "running", error: `${err.code}: ${err.message}`.slice(0, 1000) });
+      state.addEvent({ machineId: target.id, kind: "promote.failed", data: { code: err.code, message: err.message, blocked: true } });
+      throw new OffshootError("writer-blocked", `Writer state is blocked: ${reason}. Run reconcile.`, 409);
+    }
+
     if (freshPort) await ops.releasePort(freshPort.id).catch(() => {});
+    state.deleteSetting("promote_intent");
     state.updateMachine(target.id, { status: "running", error: `${err.code}: ${err.message}`.slice(0, 1000) });
-    state.addEvent({ machineId: target.id, kind: "promote.failed", data: { code: err.code, message: err.message } });
-    throw err;
+    state.addEvent({ machineId: target.id, kind: "promote.failed", data: { code: err.code, message: err.message, rolledBack: true } });
+    throw new OffshootError(err.code === "promote-verify-failed" ? "promote-verify-failed" : "promote-failed", `${err.message} (rolled back; writer unchanged)`, err.httpStatus);
   }
 
+  // 4. commit local roles atomically
   const previousOwnPortId = oldWriter.portId;
-  state.updateMachine(oldWriter.id, {
-    isWriter: false,
-    portId: freshPort.id,
-    port: freshPort.port,
-    address: freshPort.address,
-  });
-  const updatedTarget = state.updateMachine(target.id, {
-    isWriter: true,
-    status: "running",
+  state.commitPromotion({
+    targetId: target.id,
+    oldWriterId: oldWriter.id,
+    freshPort: { id: freshPort!.id, port: freshPort!.port, address: freshPort!.address },
     promotedAt: nowIso(deps),
-    error: null,
-  })!;
-  state.setWriter(target.id);
-  state.setSetting("writer_machine_id", target.id);
+  });
+  const updatedTarget = state.getMachine(target.id)!;
+  const updatedOld = state.getMachine(oldWriter.id)!;
   state.addEvent({
     machineId: target.id,
     kind: "machine.promoted",
-    data: { writerId: target.id, previousWriterId: oldWriter.id, writerPortId, oldWriterPort: freshPort.port },
+    data: { writerId: target.id, previousWriterId: oldWriter.id, writerPortId, oldWriterPort: freshPort!.port },
   });
   if (previousOwnPortId && previousOwnPortId !== writerPortId) {
     await ops.releasePort(previousOwnPortId).catch(() => {});
   }
-  const updatedOld = state.getMachine(oldWriter.id)!;
   return { machine: updatedTarget, writerId: target.id, previousWriter: updatedOld };
 }
 
@@ -361,6 +468,7 @@ export function assertResettable(state: State, id: string): MachineRecord {
 
 export async function resetBranch(deps: ForkDeps, id: string): Promise<MachineRecord> {
   const { ops, state } = deps;
+  assertStateNotBlocked(state);
   let m = assertResettable(state, id);
   const originPointId = m.originPointId!;
 
@@ -400,6 +508,7 @@ export async function resetBranch(deps: ForkDeps, id: string): Promise<MachineRe
 
 export async function deleteBranch(deps: ForkDeps, id: string): Promise<void> {
   const { ops, state } = deps;
+  assertStateNotBlocked(state);
   const m = mustMachine(state, id);
   assertBranchNotWriter(state, m, "be deleted");
   if (m.status === "creating" || m.status === "promoting" || m.status === "deleting") {
@@ -426,6 +535,90 @@ export async function deleteBranch(deps: ForkDeps, id: string): Promise<void> {
 export interface ReconcileResult {
   checked: number;
   markedFailed: number;
+  writerOk: boolean;
+  writerBlocked?: string;
+}
+
+interface PromoteIntent {
+  targetId: string;
+  oldWriterId: string;
+  writerPortId: string;
+  targetMachineId: string;
+  oldWriterMachineId: string;
+  freshPort: { id: string; port: number; address: string };
+}
+
+/** Verifies that the stable writer port actually targets the recorded local writer; completes/clears an interrupted promotion intent; otherwise blocks mutations with a reason. */
+export async function verifyWriter(deps: Pick<ForkDeps, "ops" | "state">): Promise<{ ok: boolean; blocked?: string }> {
+  const { ops, state } = deps;
+  const writerId = writerIdOf(state);
+  const writerPortId = state.getSetting("writer_port_id");
+  if (!writerId || !writerPortId) return { ok: true };
+  const row = state.getMachine(writerId);
+  if (!row) {
+    const reason = `local writer ${writerId} has no machine row`;
+    blockWriter(state, reason);
+    return { ok: false, blocked: reason };
+  }
+
+  let port;
+  try {
+    port = await ops.getPort(writerPortId);
+  } catch (e) {
+    const reason = `cannot read the stable writer port ${writerPortId} from virtax: ${(e as Error).message}`;
+    blockWriter(state, reason, row.id);
+    return { ok: false, blocked: reason };
+  }
+
+  const intentRaw = state.getSetting("promote_intent");
+  if (intentRaw) {
+    let intent: PromoteIntent | null = null;
+    try {
+      intent = JSON.parse(intentRaw) as PromoteIntent;
+    } catch {
+      intent = null;
+    }
+    const liveTarget = port.to?.machineId;
+    if (intent && liveTarget === intent.targetMachineId) {
+      let fresh: Awaited<ReturnType<VirtaxOps["getPort"]>> | null = null;
+      try {
+        fresh = await ops.getPort(intent.freshPort.id);
+      } catch {
+        fresh = null;
+      }
+      const targetRow = state.getMachine(intent.targetId);
+      const oldRow = state.getMachine(intent.oldWriterId);
+      if (fresh && fresh.to?.machineId === intent.oldWriterMachineId && targetRow && oldRow) {
+        state.commitPromotion({
+          targetId: intent.targetId,
+          oldWriterId: intent.oldWriterId,
+          freshPort: intent.freshPort,
+          promotedAt: new Date().toISOString(),
+        });
+        state.addEvent({ machineId: intent.targetId, kind: "promote.reconciled", data: { writerId: intent.targetId, writerPortId: intent.writerPortId } });
+        return { ok: true };
+      }
+      const reason = `interrupted promotion: the stable writer port points at ${intent.targetId}, but the old writer's new port could not be verified`;
+      blockWriter(state, reason, row.id);
+      return { ok: false, blocked: reason };
+    }
+    if (intent && liveTarget === intent.oldWriterMachineId) {
+      state.deleteSetting("promote_intent");
+    } else if (intent) {
+      const reason = `interrupted promotion: the stable writer port points at ${liveTarget ?? "nothing"}, intent expected ${intent.targetMachineId} or ${intent.oldWriterMachineId}`;
+      blockWriter(state, reason, row.id);
+      return { ok: false, blocked: reason };
+    }
+  }
+
+  if (!port.to || port.to.machineId !== row.machineId) {
+    const reason = `stable writer port ${writerPortId} points at ${port.to?.machineId ?? "nothing"}, local writer is ${row.id}`;
+    blockWriter(state, reason, row.id);
+    return { ok: false, blocked: reason };
+  }
+  state.deleteSetting("writer_blocked");
+  state.setSetting("writer_verified_at", new Date().toISOString());
+  return { ok: true };
 }
 
 export async function reconcile(deps: Pick<ForkDeps, "ops" | "state">): Promise<ReconcileResult> {
@@ -458,7 +651,15 @@ export async function reconcile(deps: Pick<ForkDeps, "ops" | "state">): Promise<
       state.updateMachine(row.id, { status: "running" });
     }
   }
-  return { checked, markedFailed };
+  let writer: { ok: boolean; blocked?: string };
+  try {
+    writer = await verifyWriter({ ops, state });
+  } catch (e) {
+    const reason = `writer verification failed: ${(e as Error).message}`;
+    blockWriter(state, reason, writerIdOf(state) ?? null);
+    writer = { ok: false, blocked: reason };
+  }
+  return { checked, markedFailed, writerOk: writer.ok, writerBlocked: writer.blocked };
 }
 
 export async function runChecks(deps: ForkDeps, id: string): Promise<ChecksResponse> {
@@ -475,18 +676,21 @@ export async function runChecks(deps: ForkDeps, id: string): Promise<ChecksRespo
   if (!provisionedStart) throw new OffshootError("invalid-state", "primary_pg_started_at setting is missing", 500);
 
   const isWriter = target.isWriter || writerIdOf(state) === target.id;
-  const facts = await readFacts(sql, target.port);
+  const canonicalWriterPort = Number(state.getSetting("writer_port"));
+  const targetPort = isWriter && Number.isFinite(canonicalWriterPort) && canonicalWriterPort > 0 ? canonicalWriterPort : target.port;
+  const facts = await readFacts(sql, targetPort);
 
   let writerFacts = null;
   let probe: { onBranch: boolean; onWriter: boolean } | undefined;
   if (!isWriter) {
     const writerRow = state.getMachine(writerIdOf(state) ?? "");
-    if (writerRow && writerRow.status === "running" && writerRow.port && writerRow.id !== target.id) {
+    const writerPort = Number.isFinite(canonicalWriterPort) && canonicalWriterPort > 0 ? canonicalWriterPort : writerRow?.port;
+    if (writerRow && writerRow.status === "running" && writerPort && writerRow.id !== target.id) {
       try {
-        writerFacts = await readFacts(sql, writerRow.port);
+        writerFacts = await readFacts(sql, writerPort);
         const [branchProbe] = await sql.query<{ present: boolean }>(target.port, "SELECT to_regclass('branch_probe') IS NOT NULL AS present");
         if (branchProbe?.present) {
-          const [writerProbe] = await sql.query<{ present: boolean }>(writerRow.port, "SELECT to_regclass('branch_probe') IS NOT NULL AS present");
+          const [writerProbe] = await sql.query<{ present: boolean }>(writerPort, "SELECT to_regclass('branch_probe') IS NOT NULL AS present");
           probe = { onBranch: true, onWriter: !!writerProbe?.present };
         }
       } catch {

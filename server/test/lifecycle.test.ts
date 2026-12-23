@@ -37,8 +37,8 @@ async function primed(opts: { env?: Record<string, string> } = {}) {
   const config = loadConfig({ OFFSHOOT_DATA_DIR: ".offshoot", ...opts.env }, root);
   const state = new State(openDb(":memory:"));
   const ops = new FakeOps();
-  const sql = fakeSql();
-  const deps = { ops, state, config, sql };
+  const sql = fakeSql({}, ops);
+  const deps: { ops: FakeOps; state: State; config: ReturnType<typeof loadConfig>; sql: SqlOps } = { ops, state, config, sql };
   await provisionPrimary(deps);
   state.setSetting("expected_total", "1000000");
   state.setSetting("seed_max_transfer_id", "10");
@@ -112,17 +112,26 @@ describe("promote", () => {
 
   it("compensates back to the old writer when the writer port does not answer", async () => {
     let failWriterPort: number | null = null;
-    const base = fakeSql();
+    let failedOnce = false;
+    let writerPortWaits = 0;
+    const { state, ops, deps } = await primed();
+    const base = fakeSql({}, ops);
     const sql: SqlOps & { waited: number[] } = {
       waited: base.waited,
-      waitReady: async (port, timeoutMs) => {
+      waitReady: async (port, _timeoutMs) => {
         base.waited.push(port);
-        if (failWriterPort === port) throw new Error("no answer through writer port");
+        if (failWriterPort === port) {
+          writerPortWaits++;
+          // let the preflight pass; fail the verification after the stable port has been switched
+          if (writerPortWaits === 2 && !failedOnce) {
+            failedOnce = true;
+            throw new Error("no answer through writer port");
+          }
+        }
       },
       query: base.query,
       run: base.run,
     };
-    const { state, ops, deps } = await primed();
     deps.sql = sql;
     await forkBranch(deps, { id: "b-5555" });
     const writerPortId = state.getSetting("writer_port_id")!;
@@ -297,5 +306,106 @@ describe("reconcile and checks", () => {
     state.deleteSetting("expected_total");
     await wakeBranch(deps, "b-ffff");
     await expect(runChecks(deps, "b-ffff")).rejects.toMatchObject({ code: "not-seeded" });
+  });
+});
+
+describe("writer identity, promotion intent and fencing (P0.2)", () => {
+  it("setup rerun does not move the writer back to primary after a promotion", async () => {
+    const { state, ops, deps } = await primed();
+    await forkBranch(deps, { id: "b-7001" });
+    await promoteBranch(deps, "b-7001");
+    expect(state.getWriter()?.id).toBe("b-7001");
+    const writerPortId = state.getSetting("writer_port_id")!;
+    const before = ops.portTargets.get(writerPortId);
+    await provisionPrimary(deps);
+    expect(state.getWriter()?.id).toBe("b-7001");
+    expect(state.getSetting("writer_machine_id")).toBe("b-7001");
+    expect(ops.portTargets.get(writerPortId)).toBe(before);
+    expect(state.getMachine("primary")?.isWriter).toBe(false);
+  });
+
+  it("blocks the writer and fences mutations when rollback after a failed switch fails", async () => {
+    const { state, ops, deps } = await primed();
+    await forkBranch(deps, { id: "b-7002" });
+    const originalPoint = ops.pointPort.bind(ops);
+    let switches = 0;
+    ops.pointPort = async (portId, target) => {
+      switches++;
+      if (switches === 2) throw new Error("rollback switch failed");
+      return originalPoint(portId, target);
+    };
+    // fail the verification after the first switch so the second switch is the rollback
+    const base = deps.sql;
+    const sql: SqlOps = {
+      waitReady: base.waitReady,
+      query: base.query,
+      run: base.run,
+    };
+    const { promoteBranch: _p } = await import("../src/virtax/branches.ts");
+    void _p;
+    // force the stable port readback after the first switch to fail
+    const origGetPort = ops.getPort.bind(ops);
+    let portReads = 0;
+    ops.getPort = async (portId) => {
+      const p = await origGetPort(portId);
+      if (portId === state.getSetting("writer_port_id")) {
+        portReads++;
+        if (portReads === 2) throw new Error("readback failed after switch");
+      }
+      return p;
+    };
+    await expect(promoteBranch({ ...deps, sql }, "b-7002")).rejects.toMatchObject({ code: "writer-blocked" });
+    expect(state.getSetting("writer_blocked")).toContain("rollback failed");
+    expect(state.getWriter()?.id).toBe("primary");
+    await expect(forkBranch(deps, { id: "b-7003" })).rejects.toMatchObject({ code: "writer-blocked" });
+    await expect(deleteBranch(deps, "b-7002")).rejects.toMatchObject({ code: "writer-blocked" });
+    await expect(hibernateBranch(deps, "b-7002")).rejects.toMatchObject({ code: "writer-blocked" });
+    await expect(wakeBranch(deps, "b-7002")).rejects.toMatchObject({ code: "writer-blocked" });
+    await expect(promoteBranch(deps, "b-7002")).rejects.toMatchObject({ code: "writer-blocked" });
+  });
+
+  it("reconcile blocks a mismatched stable writer port, then clears the block when it matches again", async () => {
+    const { state, ops, deps } = await primed();
+    const writerPortId = state.getSetting("writer_port_id")!;
+    const writerMachineId = state.getMachine("primary")!.machineId!;
+    const port = ops.ports.get(writerPortId)!;
+    const originalTarget = port.to!;
+    port.to = { ...originalTarget, machineId: "mch_wrong" };
+    const blocked = await reconcile(deps);
+    expect(blocked.writerOk).toBe(false);
+    expect(blocked.writerBlocked).toContain("points at mch_wrong");
+    expect(state.getSetting("writer_blocked")).toBeTruthy();
+    port.to = originalTarget;
+    const ok = await reconcile(deps);
+    expect(ok.writerOk).toBe(true);
+    expect(state.getSetting("writer_blocked")).toBeUndefined();
+    expect(port.to.machineId).toBe(writerMachineId);
+  });
+
+  it("reconcile completes an interrupted promotion when the port points at the intended target and its fresh port verifies", async () => {
+    const { state, ops, deps } = await primed();
+    await forkBranch(deps, { id: "b-7004" });
+    const target = state.getMachine("b-7004")!;
+    const primary = state.getMachine("primary")!;
+    const writerPortId = state.getSetting("writer_port_id")!;
+    const fresh = await ops.allocatePort({ range: "ports", machineId: primary.machineId!, net: "eth0", port: 5432, name: "fresh" });
+    ops.portTargets.set(writerPortId, target.machineId!);
+    ops.ports.get(writerPortId)!.to = { machineId: target.machineId!, net: "eth0", port: 5432 };
+    state.setSetting(
+      "promote_intent",
+      JSON.stringify({
+        targetId: "b-7004",
+        oldWriterId: "primary",
+        writerPortId,
+        targetMachineId: target.machineId,
+        oldWriterMachineId: primary.machineId,
+        freshPort: { id: fresh.id, port: fresh.port, address: fresh.address },
+      }),
+    );
+    const res = await reconcile(deps);
+    expect(res.writerOk).toBe(true);
+    expect(state.getWriter()?.id).toBe("b-7004");
+    expect(state.getMachine("primary")?.portId).toBe(fresh.id);
+    expect(state.getSetting("promote_intent")).toBeUndefined();
   });
 });

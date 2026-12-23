@@ -98,7 +98,7 @@ describe("HTTP hardening", () => {
     );
     const state = new State(openDb(":memory:"));
     const ops = new FakeOps();
-    const sql = fakeSql(opts.sqlOverride);
+    const sql = fakeSql(opts.sqlOverride, ops);
     const mutex = new Mutex();
     const deps = { config, state, ops, sql, mutex };
     await provisionPrimary(deps);
@@ -230,5 +230,71 @@ describe("HTTP hardening", () => {
   it("keeps the secrets file mode at 0600", async () => {
     const { config } = await appWith();
     expect(statSync(config.secretsPath).mode & 0o777).toBe(0o600);
+  });
+});
+
+describe("writer blocked fencing and console serialization (P0.2)", () => {
+  async function appWith2() {
+    const root = mkdtempSync(join(tmpdir(), "offshoot-sec2-"));
+    const config = loadConfig({ OFFSHOOT_DATA_DIR: ".offshoot", OFFSHOOT_PUBLIC_HOST: "203.0.113.10" }, root);
+    const state = new State(openDb(":memory:"));
+    const ops = new FakeOps();
+    const sql = fakeSql({}, ops);
+    const mutex = new Mutex();
+    const deps = { config, state, ops, sql, mutex };
+    await provisionPrimary(deps);
+    state.setSetting("expected_total", "1000000");
+    state.setSetting("seeded", "1");
+    const app = buildApp({ ...deps, staticDir: null });
+    await app.ready();
+    return { app, state, ops, mutex, deps };
+  }
+
+  it("refuses mutations and SQL while the writer is blocked, and clears the block on reconcile", async () => {
+    const { app, state } = await appWith2();
+    const id = (await app.inject({ method: "POST", url: "/api/branches", payload: {} })).json().id;
+    for (let i = 0; i < 100; i++) {
+      if (!(await app.inject({ method: "GET", url: "/api/state" })).json().busy) break;
+      await sleep(10);
+    }
+    state.setSetting("writer_blocked", "stable writer port points at mch_wrong, local writer is primary");
+    const stateRes = await app.inject({ method: "GET", url: "/api/state" });
+    expect(stateRes.json().writerBlocked).toContain("stable writer port points at mch_wrong");
+
+    expect((await app.inject({ method: "POST", url: "/api/branches", payload: {} })).statusCode).toBe(409);
+    expect((await app.inject({ method: "POST", url: `/api/machines/${id}/hibernate` })).json().error.code).toBe("writer-blocked");
+    expect((await app.inject({ method: "POST", url: `/api/machines/${id}/promote` })).json().error.code).toBe("writer-blocked");
+    expect((await app.inject({ method: "POST", url: `/api/machines/${id}/reset` })).json().error.code).toBe("writer-blocked");
+    expect((await app.inject({ method: "DELETE", url: `/api/machines/${id}` })).json().error.code).toBe("writer-blocked");
+    expect((await app.inject({ method: "POST", url: `/api/machines/${id}/sql`, payload: { sql: "SELECT 1" } })).json().error.code).toBe("writer-blocked");
+    // read-only checks still work
+    const checks = await app.inject({ method: "GET", url: `/api/machines/${id}/checks` });
+    expect(checks.statusCode).toBe(200);
+
+    const rec = await app.inject({ method: "POST", url: "/api/reconcile" });
+    expect(rec.statusCode).toBe(200);
+    expect(rec.json().writerOk).toBe(true);
+    expect((await app.inject({ method: "GET", url: "/api/state" })).json().writerBlocked).toBeNull();
+    const after = await app.inject({ method: "POST", url: "/api/branches", payload: {} });
+    expect(after.statusCode).toBe(202);
+  });
+
+  it("serializes SQL against lifecycle mutations", async () => {
+    const { app, state, mutex } = await appWith2();
+    const id = (await app.inject({ method: "POST", url: "/api/branches", payload: {} })).json().id;
+    for (let i = 0; i < 100; i++) {
+      if (!(await app.inject({ method: "GET", url: "/api/state" })).json().busy) break;
+      await sleep(10);
+    }
+    let release!: () => void;
+    const held = mutex.run(() => new Promise<void>((r) => (release = r)));
+    const busy = await app.inject({ method: "POST", url: `/api/machines/${id}/sql`, payload: { sql: "SELECT 1" } });
+    expect(busy.statusCode).toBe(409);
+    expect(busy.json().error.code).toBe("busy");
+    release();
+    await held;
+    expect(state.getMachine(id)?.status).toBe("running");
+    const ok = await app.inject({ method: "POST", url: `/api/machines/${id}/sql`, payload: { sql: "SELECT 1" } });
+    expect(ok.statusCode).toBe(200);
   });
 });

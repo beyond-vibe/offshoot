@@ -110,6 +110,39 @@ export type DbFacts = {
   orphans: string;
 };
 
+/** Machine-local Postgres settings used to verify which machine a port actually reaches. */
+export async function readMarker(sql: SqlOps, port: number): Promise<string> {
+  const [row] = await sql.query<{ marker: string | null }>(port, "SELECT COALESCE(current_setting('offshoot.marker', true), '') AS marker");
+  return row?.marker ?? "";
+}
+
+export async function setMarker(sql: SqlOps, port: number, token: string): Promise<void> {
+  if (!/^[0-9a-f]{8,64}$/.test(token)) throw new Error("marker token must be lowercase hex");
+  await sql.query(port, `ALTER SYSTEM SET offshoot.marker = '${token}'`);
+  await sql.query(port, "SELECT pg_reload_conf()");
+  const deadline = Date.now() + 3000;
+  for (;;) {
+    if ((await readMarker(sql, port)) === token) return;
+    if (Date.now() >= deadline) throw new Error(`machine marker did not take effect on port ${port}`);
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
+export async function waitMarker(sql: SqlOps, port: number, token: string, timeoutMs = 3000): Promise<string> {
+  const deadline = Date.now() + timeoutMs;
+  let last = "";
+  for (;;) {
+    try {
+      last = await readMarker(sql, port);
+      if (last === token) return last;
+    } catch {
+      last = "";
+    }
+    if (Date.now() >= deadline) return last;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
 export async function readStartTime(sql: SqlOps, port: number): Promise<{ epoch: string; started: string }> {
   const rows = await sql.query<{ epoch: string; started: string }>(
     port,
