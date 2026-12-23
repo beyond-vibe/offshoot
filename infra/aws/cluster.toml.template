@@ -17,10 +17,10 @@ outside = "{{WORKER_IFACE}}"
 
 [cluster.worker.storage.pools.data]
 store = "s3"
-endpoint = "https://s3.us-east-1.amazonaws.com"
+endpoint = "{{S3_ENDPOINT}}"
 bucket = "{{BUCKET}}"
 prefix = "cluster-1/data"
-region = "us-east-1"
+region = "{{REGION}}"
 size = "100GiB"
 
 [[control]]

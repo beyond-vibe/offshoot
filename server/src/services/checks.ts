@@ -18,13 +18,14 @@ export interface PgOpsOptions {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export function createPgOps(options: PgOpsOptions): SqlOps {
-  const client = (timeoutMs?: number) =>
+  const client = (port: number, timeoutMs?: number) =>
     new Client({
       host: options.host,
+      port,
       user: options.user,
       password: options.password,
       database: options.database,
-      connectionTimeoutMillis: Math.min(timeoutMs ?? 3000, 3000),
+      connectionTimeoutMillis: Math.min(Math.max(timeoutMs ?? 5000, 500), 15_000),
       query_timeout: timeoutMs ?? 15_000,
     });
 
@@ -35,7 +36,7 @@ export function createPgOps(options: PgOpsOptions): SqlOps {
       for (;;) {
         const remaining = deadline - Date.now();
         if (remaining <= 0) throw new Error(`Postgres on ${options.host}:${port} did not accept queries within ${timeoutMs} ms (${last})`);
-        const c = client(Math.min(remaining, 1500));
+        const c = client(port, Math.min(remaining, 5000));
         try {
           await c.connect();
           await c.query("SELECT 1");
@@ -50,7 +51,7 @@ export function createPgOps(options: PgOpsOptions): SqlOps {
       }
     },
     async query<T extends Record<string, unknown>>(port: number, sql: string, params: unknown[] = [], timeoutMs?: number): Promise<T[]> {
-      const c = client(timeoutMs);
+      const c = client(port, timeoutMs);
       try {
         await c.connect();
         const res = await c.query(sql, params as never[]);
@@ -84,6 +85,17 @@ export type DbFacts = {
   max_transfer_id: string;
   orphans: string;
 };
+
+export async function readStartTime(sql: SqlOps, port: number): Promise<{ epoch: string; started: string }> {
+  const rows = await sql.query<{ epoch: string; started: string }>(
+    port,
+    `SELECT extract(epoch from pg_postmaster_start_time())::bigint::text AS epoch,
+            to_char(pg_postmaster_start_time() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS started`,
+  );
+  const row = rows[0];
+  if (!row) throw new Error("no start time returned from Postgres");
+  return row;
+}
 
 export async function readFacts(sql: SqlOps, port: number): Promise<DbFacts> {
   const rows = await sql.query<DbFacts>(port, FACTS_SQL);

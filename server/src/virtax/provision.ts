@@ -3,7 +3,7 @@ import type { Config } from "../config.ts";
 import { ensurePgPassword } from "../config.ts";
 import { OffshootError } from "../errors.ts";
 import type { State, MachineRecord } from "../state.ts";
-import { readFacts, type SqlOps } from "../services/checks.ts";
+import { readStartTime, type SqlOps } from "../services/checks.ts";
 import {
   NETWORK_BRANCHES,
   NETWORK_PRIMARY,
@@ -125,7 +125,7 @@ export async function provisionPrimary(deps: ProvisionDeps): Promise<{ machine: 
     portId = port.id;
 
     await sql.waitReady(port.port, 60_000);
-    const facts = await readFacts(sql, port.port);
+    const start = await readStartTime(sql, port.port);
 
     state.setSetting("network_primary_id", primaryNet.id);
     state.setSetting("network_branches_id", branchNet.id);
@@ -135,8 +135,8 @@ export async function provisionPrimary(deps: ProvisionDeps): Promise<{ machine: 
     state.setSetting("writer_port_id", port.id);
     state.setSetting("writer_port", String(port.port));
     state.setSetting("writer_address", port.address);
-    state.setSetting("primary_pg_started_at", facts.epoch);
-    state.setSetting("primary_pg_started_text", facts.started);
+    state.setSetting("primary_pg_started_at", start.epoch);
+    state.setSetting("primary_pg_started_text", start.started);
 
     const updated = state.updateMachine("primary", {
       status: "running",
@@ -149,6 +149,11 @@ export async function provisionPrimary(deps: ProvisionDeps): Promise<{ machine: 
     if (!updated) throw new OffshootError("state-error", "primary row disappeared", 500);
     return { machine: updated, created: true };
   } catch (e) {
+    if (process.env.OFFSHOOT_DEBUG_KEEP === "1") {
+      console.error(`[debug] keeping failed primary resources: machine=${machineId} portId=${portId} port=${state.getMachine("primary")?.port}`);
+      if (rowInserted) state.updateMachine("primary", { status: "failed", error: (e as Error).message.slice(0, 1000) });
+      throw e;
+    }
     if (portId) await ops.releasePort(portId).catch(() => {});
     if (machineId) await ops.removeMachine(machineId).catch(() => {});
     if (dataDiskId) await ops.removeDisk(dataDiskId).catch(() => {});

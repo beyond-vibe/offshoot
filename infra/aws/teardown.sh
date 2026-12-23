@@ -3,7 +3,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 STATE="$ROOT/.offshoot/aws-state.json"
-REGION="us-east-1"
+REGION="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("region","ap-southeast-1"))' "$STATE")"
 YES=0; PURGE=0
 for a in "$@"; do case "$a" in --yes) YES=1;; --purge-bucket) PURGE=1;; *) echo "unknown arg: $a" >&2; exit 2;; esac; done
 [[ "$YES" == 1 ]] || { echo "refusing without --yes" >&2; exit 1; }

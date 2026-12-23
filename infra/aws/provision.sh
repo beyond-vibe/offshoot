@@ -4,8 +4,8 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 HERE="$ROOT/infra/aws"
-REGION="us-east-1"
-AZ="us-east-1a"
+REGION="${OFFSHOOT_AWS_REGION:-ap-southeast-1}"
+AZ="${OFFSHOOT_AWS_AZ:-ap-southeast-1a}"
 KEY_NAME="offshoot-key"
 SSH_KEY="${SSH_KEY:-$HOME/.ssh/id_ed25519}"
 STATE="$ROOT/.offshoot/aws-state.json"
@@ -47,7 +47,11 @@ fi
 # --- S3 bucket for the virtax pool ---
 BUCKET="offshoot-pool-${AWS_ACCOUNT}-${REGION}"
 if ! aws s3api head-bucket --bucket "$BUCKET" >/dev/null 2>&1; then
-  aws s3api create-bucket --bucket "$BUCKET" --region "$REGION" >/dev/null
+  if [[ "$REGION" == "us-east-1" ]]; then
+    aws s3api create-bucket --bucket "$BUCKET" --region "$REGION" >/dev/null
+  else
+    aws s3api create-bucket --bucket "$BUCKET" --region "$REGION" --create-bucket-configuration "LocationConstraint=$REGION" >/dev/null
+  fi
   aws s3api put-public-access-block --bucket "$BUCKET" --public-access-block-configuration \
     'BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true' >/dev/null
   aws s3api put-bucket-tagging --bucket "$BUCKET" --tagging 'TagSet=[{Key=offshoot,Value=1}]' >/dev/null
@@ -150,7 +154,7 @@ find_instance() {
 wait_ssm() {
   local ip="$1" name="$2" n
   for n in $(seq 1 40); do
-    if ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o ConnectTimeout=5 \
+    if ssh -o BatchMode=yes -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no -o LogLevel=ERROR -o ConnectTimeout=5 \
       -i "$SSH_KEY" "ubuntu@$ip" 'echo ssh-ok' 2>/dev/null | grep -q ssh-ok; then return 0; fi
     sleep 6
   done
@@ -240,7 +244,7 @@ wait_ssm "$WORKER_PUBLIC" worker
 hwe() {
   local ip="$1" name="$2"
   local k
-  k="$(ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -i "$SSH_KEY" "ubuntu@$ip" 'uname -r')"
+  k="$(ssh -o BatchMode=yes -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no -o LogLevel=ERROR -i "$SSH_KEY" "ubuntu@$ip" 'uname -r')"
   if python3 -c 'import sys
 def v(s): return tuple(int(x) for x in s.split("-")[0].split(".")[:2])
 sys.exit(0 if v(sys.argv[1]) >= (6,17) else 1)' "$k"; then
@@ -248,11 +252,11 @@ sys.exit(0 if v(sys.argv[1]) >= (6,17) else 1)' "$k"; then
     return 0
   fi
   log "$name kernel $k < 6.17: installing linux-generic-hwe-24.04 and rebooting"
-  ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -i "$SSH_KEY" "ubuntu@$ip" \
+  ssh -o BatchMode=yes -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no -o LogLevel=ERROR -i "$SSH_KEY" "ubuntu@$ip" \
     'sudo cloud-init status --wait >/dev/null 2>&1 || true; for i in 1 2 3 4 5; do sudo DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=120 update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get -y -qq -o DPkg::Lock::Timeout=120 install linux-generic-hwe-24.04 && break; sleep 10; done; sudo reboot' || true
   sleep 10
   wait_ssm "$ip" "$name"
-  k="$(ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -i "$SSH_KEY" "ubuntu@$ip" 'uname -r')"
+  k="$(ssh -o BatchMode=yes -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no -o LogLevel=ERROR -i "$SSH_KEY" "ubuntu@$ip" 'uname -r')"
   python3 -c 'import sys
 def v(s): return tuple(int(x) for x in s.split("-")[0].split(".")[:2])
 if v(sys.argv[1]) < (6,17): sys.exit("kernel still too old: "+sys.argv[1])' "$k" || die "$name did not boot kernel >= 6.17"
@@ -261,13 +265,13 @@ if v(sys.argv[1]) < (6,17): sys.exit("kernel still too old: "+sys.argv[1])' "$k"
 hwe "$CONTROL_PUBLIC" control
 hwe "$WORKER_PUBLIC" worker
 
-CONTROL_IFACE="$(ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -i "$SSH_KEY" "ubuntu@$CONTROL_PUBLIC" "ip -4 route show default | awk '{print \$5}' | head -n1")"
-WORKER_IFACE="$(ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -i "$SSH_KEY" "ubuntu@$WORKER_PUBLIC" "ip -4 route show default | awk '{print \$5}' | head -n1")"
+CONTROL_IFACE="$(ssh -o BatchMode=yes -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no -o LogLevel=ERROR -i "$SSH_KEY" "ubuntu@$CONTROL_PUBLIC" "ip -4 route show default | awk '{print \$5}' | head -n1")"
+WORKER_IFACE="$(ssh -o BatchMode=yes -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no -o LogLevel=ERROR -i "$SSH_KEY" "ubuntu@$WORKER_PUBLIC" "ip -4 route show default | awk '{print \$5}' | head -n1")"
 [[ -n "$CONTROL_IFACE" && -n "$WORKER_IFACE" ]] || die "could not detect network interfaces"
 IFACE="$CONTROL_IFACE"
 
 # Persist the secondary ingress address on the control host.
-ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -i "$SSH_KEY" "ubuntu@$CONTROL_PUBLIC" \
+ssh -o BatchMode=yes -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no -o LogLevel=ERROR -i "$SSH_KEY" "ubuntu@$CONTROL_PUBLIC" \
   "printf '%s\n' '[Unit]' 'Description=Add Offshoot ingress secondary address' 'After=network-online.target' 'Wants=network-online.target' '' '[Service]' 'Type=oneshot' 'RemainAfterExit=yes' 'ExecStart=/bin/sh -c \"ip addr replace $SECONDARY_IP/$SUBNET_PREFIX dev $IFACE\"' '' '[Install]' 'WantedBy=multi-user.target' | sudo tee /etc/systemd/system/offshoot-secondary-ip.service >/dev/null && sudo systemctl daemon-reload && sudo systemctl enable --now offshoot-secondary-ip.service"
 
 # --- state + rendered cluster.toml (gitignored) ---
@@ -299,6 +303,8 @@ for k,v in {
  "WORKER_PRIVATE": s["worker"]["privateIp"],
  "WORKER_PUBLIC": s["worker"]["publicIp"],
  "BUCKET": s["bucket"],
+ "S3_ENDPOINT": f"https://s3.{s['region']}.amazonaws.com",
+ "REGION": s["region"],
  "CONTROL_IFACE": s["control"]["interface"],
  "WORKER_IFACE": s["worker"]["interface"],
 }.items():

@@ -23,6 +23,16 @@ if [[ ! -x "$BIN/virtax-install" ]]; then
     && chmod +x virtax-install-linux-x86_64 && mv virtax-install-linux-x86_64 virtax-install)
 fi
 
+# Trust the throwaway hosts' SSH keys for the installer (EIPs are reused across reprovisions).
+read -r KEY CONTROL_IP WORKER_IP < <(python3 -c 'import json,sys;s=json.load(open(sys.argv[1]));print(s["sshKey"], s["control"]["publicIp"], s["worker"]["publicIp"])' "$STATE")
+for name in "$CONTROL_IP" "$WORKER_IP"; do
+  ssh-keygen -R "$name" >/dev/null 2>&1 || true
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    if ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o ConnectTimeout=5 -i "$KEY" "ubuntu@$name" true 2>/dev/null; then break; fi
+    sleep 4
+  done
+done
+
 LOG="$ROOT/evidence/install-virtax.txt"
 : > "$LOG"
 log "dry run"

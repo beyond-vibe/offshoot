@@ -3,7 +3,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 STATE="$ROOT/.offshoot/aws-state.json"
-REGION="us-east-1"
+REGION="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("region","ap-southeast-1"))' "$STATE")"
 [[ -f "$STATE" ]] || { echo "missing $STATE; run provision.sh first" >&2; exit 1; }
 SG_ID="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["securityGroupId"])' "$STATE")"
 CIDR="$(curl -fsS https://checkip.amazonaws.com | tr -d '[:space:]')/32"

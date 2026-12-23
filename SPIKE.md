@@ -28,3 +28,7 @@ Ephemeral Spike script `scripts/spike/fork-postgres.ts` on the real cluster (vir
 
 ## Fallback
 Not triggered. If a later step fails on M8i nested virtualization, options remain (founder approval): local Docker+QEMU nested Ubuntu 26.04 VM ($0), or narrow to crash-consistent disk-copy branch + fresh Postgres start (new thesis approval).
+
+## Addendum: cluster moved to ap-southeast-1 (Singapore)
+
+The first cluster in us-east-1/Ashburn measured ~250 ms RTT from the operator host (Da Nang, VN), making every SQL round trip ~250 ms and fork readiness slow. All AWS resources were torn down and the stack was reprovisioned in **ap-southeast-1 (Singapore, ~30 ms RTT)** with the same scripts (now `OFFSHOOT_AWS_REGION` default `ap-southeast-1`). Slug prices: m8i.xlarge $0.265/hr + m7i.large $0.126/hr = $0.391/hr ≈ $9.4/day compute, ~$9.8/day all-in; 10 days ≈ $98. Stop instances at Gate 2.5 handoff and tear down after evidence/video. Load in Singapore: 196 commits in 5.2 s, 0 failed, p50 205 ms (8 workers).
