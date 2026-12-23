@@ -121,6 +121,23 @@
     padding: 0 var(--s-4);
   }
 
+  .wordmark,
+  .header__link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 40px;
+  }
+
+  .crumb {
+    display: inline-block;
+    margin: -8px 0;
+    padding: 8px 4px;
+  }
+
+  .stage__title-actions {
+    justify-content: flex-start;
+  }
+
   .header__cluster {
     display: none;
   }
@@ -335,7 +352,10 @@
 .stage__title-actions {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 8px;
+  min-width: 0;
 }
 
 .instrument {
@@ -540,6 +560,7 @@
 
   .rail__node {
     width: auto;
+    min-height: 44px;
     border-left: 0;
     border-bottom: 2px solid transparent;
     padding: 8px 10px;
@@ -986,5 +1007,15 @@
   .steps__note,
   .steps__pct {
     display: none;
+  }
+}
+
+@media (max-width: 720px) {
+  .crumb {
+    display: inline-flex;
+    align-items: center;
+    min-height: 40px;
+    margin: -12px 0;
+    padding: 0 4px;
   }
 }

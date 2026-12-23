@@ -29,7 +29,7 @@ export const CHECKS = {
 } as const;
 
 export const PRESET_RISKY_MIGRATION =
-  "UPDATE events SET payload = payload || '{\"region\":\"us\"}'::jsonb WHERE id % 10 = 0";
+  "UPDATE events SET payload = payload || '{\"region\":\"us\"}'::jsonb WHERE id % 100 = 0";
 export const PRESET_TRY_WRITE =
   "INSERT INTO events (transfer_id, payload) VALUES (0, '{\"note\":\"branch write\"}'::jsonb) RETURNING id";
 export const PRESET_BRANCH_PROBE = "CREATE TABLE branch_probe (id int PRIMARY KEY, note text)";
