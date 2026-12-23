@@ -86,7 +86,17 @@ What becomes possible that was difficult or slow before: a writable, isolated co
 - **Data flow (fork):** `POST /api/branches` → mutex → row `creating` + events → `machine.capture` (point) → parallel `disk.copy` boot/data → `image.point` + `machine.create` on `offshoot-branches` → `port.allocate` → `machine.until("running")` → `SELECT 1` on the branch port → row `running` with timings; failures mark `failed` and compensate.
 - **External services:** virtax control API (`VIRTAX_API:7400`), Postgres ports (30000–32767), AWS EC2/S3/IAM/SSM. No AI/LLM services, no analytics, no telemetry.
 - **Frontend/backend boundary:** the SPA never calls virtax or Postgres directly; every action is an authenticated-by-locality HTTP call to the controller, which is the only holder of the virtax key and Postgres password.
-- **Technical decisions and trade-offs:** see [docs/security-review.md](docs/security-review.md), `docs/design-review.md`, and the build package `DECISIONS.md` (D01–D42) in the discovery folder.
+- **Technical decisions and trade-offs:** see [docs/security-review.md](docs/security-review.md), [docs/design-review.md](docs/design-review.md), and the build package `DECISIONS.md` (D01–D42) in the discovery folder.
+
+**Live-fork sequence** — what one click does, and where the 1.71 s goes (`docs/diagrams/fork-sequence.svg` · `docs/diagrams/src/fork-sequence.html`):
+
+![Fork sequence: controller, virtax cluster and branch Postgres across capture, disk copy, start and first SQL](docs/diagrams/fork-sequence.png)
+
+**Lineage and promotion** — one stable writer port moves between machines; every machine keeps its own port, disks and history (`docs/diagrams/lineage-promote.svg` · `docs/diagrams/src/lineage-promote.html`):
+
+![Lineage and promotion: before the writer port routes to primary and branch b-60de has its own port; after promotion the writer port routes to b-60de and primary keeps running on a new port](docs/diagrams/lineage-promote.png)
+
+See [docs/architecture.md](docs/architecture.md) for the component and data-flow notes that accompany the two diagrams.
 
 ## Running
 

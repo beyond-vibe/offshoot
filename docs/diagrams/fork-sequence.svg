@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 720" width="1200" height="720" role="img" aria-labelledby="fork-sequence-title fork-sequence-desc">
+  <title id="fork-sequence-title">Fork a running Postgres mid-write</title>
+  <desc id="fork-sequence-desc">Sequence of the deciding test: the controller asks virtax to capture a point of the running Postgres, copy its disks, start a branch machine from the point, and run the first SELECT 1 against the branch.</desc>
+  <defs>
+    <marker id="fs-arrow-ink" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#354039"></path></marker>
+    <marker id="fs-arrow-accent" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#C4402A"></path></marker>
+  </defs>
+
+  <rect x="0" y="0" width="1200" height="720" fill="#F4F0E6"></rect>
+
+  <!-- header -->
+  <text x="48" y="44" font-family="'IBM Plex Mono', monospace" font-size="11" font-weight="500" letter-spacing="1.8" fill="#58635C">OFFSHOOT · LIVE-FORK SEQUENCE</text>
+  <text x="48" y="82" font-family="Archivo, 'IBM Plex Sans', sans-serif" font-size="30" font-weight="700" letter-spacing="-0.4" fill="#141A17">Fork a running Postgres mid-write</text>
+  <text x="48" y="106" font-family="'IBM Plex Sans', sans-serif" font-size="13" fill="#58635C">Deciding test, 2026-12-23 · virtax 0.1.19 · ap-southeast-1 m8i.xlarge · 8 concurrent writers → 1.71 s to first SQL</text>
+
+  <!-- actors -->
+  <rect x="52" y="140" width="220" height="52" rx="4" fill="#EAE4D6" stroke="#141A17" stroke-width="1"></rect>
+  <text x="68" y="162" font-family="'IBM Plex Sans', sans-serif" font-size="14" font-weight="600" fill="#141A17">Controller</text>
+  <text x="68" y="179" font-family="'IBM Plex Mono', monospace" font-size="10" fill="#58635C">operator · Node 24 · :4310</text>
+
+  <rect x="430" y="140" width="330" height="52" rx="4" fill="#EAE4D6" stroke="#141A17" stroke-width="1"></rect>
+  <text x="446" y="162" font-family="'IBM Plex Sans', sans-serif" font-size="14" font-weight="600" fill="#141A17">virtax cluster</text>
+  <text x="446" y="179" font-family="'IBM Plex Mono', monospace" font-size="10" fill="#58635C">control :7400 · worker · S3 pool</text>
+
+  <rect x="920" y="140" width="228" height="52" rx="4" fill="#EAE4D6" stroke="#141A17" stroke-width="1"></rect>
+  <text x="936" y="162" font-family="'IBM Plex Sans', sans-serif" font-size="14" font-weight="600" fill="#141A17">Branch Postgres</text>
+  <text x="936" y="179" font-family="'IBM Plex Mono', monospace" font-size="10" fill="#58635C">resumed in memory · :32316</text>
+
+  <!-- lifelines -->
+  <line x1="162" y1="192" x2="162" y2="556" stroke="#C9C2B0" stroke-width="1" stroke-dasharray="4 4"></line>
+  <line x1="595" y1="192" x2="595" y2="556" stroke="#C9C2B0" stroke-width="1" stroke-dasharray="4 4"></line>
+  <line x1="1034" y1="192" x2="1034" y2="556" stroke="#C9C2B0" stroke-width="1" stroke-dasharray="4 4"></line>
+
+  <!-- 1 capture -->
+  <line x1="162" y1="232" x2="588" y2="232" stroke="#354039" stroke-width="1.4" marker-end="url(#fs-arrow-ink)"></line>
+  <rect x="292" y="210" width="170" height="17" fill="#F4F0E6"></rect>
+  <text x="377" y="223" text-anchor="middle" font-family="'IBM Plex Mono', monospace" font-size="11" font-weight="500" fill="#141A17">1 · capture(parent)</text>
+
+  <!-- 2 point ready -->
+  <line x1="595" y1="268" x2="169" y2="268" stroke="#58635C" stroke-width="1.2" stroke-dasharray="5 4" marker-end="url(#fs-arrow-ink)"></line>
+  <rect x="269" y="246" width="216" height="17" fill="#F4F0E6"></rect>
+  <text x="377" y="259" text-anchor="middle" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#354039">point pnt_… ready · 900 ms</text>
+
+  <!-- 3 copy disks -->
+  <line x1="162" y1="304" x2="588" y2="304" stroke="#354039" stroke-width="1.4" marker-end="url(#fs-arrow-ink)"></line>
+  <rect x="299" y="282" width="156" height="17" fill="#F4F0E6"></rect>
+  <text x="377" y="295" text-anchor="middle" font-family="'IBM Plex Mono', monospace" font-size="11" font-weight="500" fill="#141A17">2 · disk.copy ×2</text>
+
+  <!-- 4 copied -->
+  <line x1="595" y1="340" x2="169" y2="340" stroke="#58635C" stroke-width="1.2" stroke-dasharray="5 4" marker-end="url(#fs-arrow-ink)"></line>
+  <rect x="255" y="318" width="244" height="17" fill="#F4F0E6"></rect>
+  <text x="377" y="331" text-anchor="middle" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#354039">boot + data copied · 109 ms</text>
+
+  <!-- 5 create from point -->
+  <line x1="162" y1="376" x2="588" y2="376" stroke="#354039" stroke-width="1.4" marker-end="url(#fs-arrow-ink)"></line>
+  <rect x="264" y="354" width="226" height="17" fill="#F4F0E6"></rect>
+  <text x="377" y="367" text-anchor="middle" font-family="'IBM Plex Mono', monospace" font-size="11" font-weight="500" fill="#141A17">3 · machine from point + port</text>
+
+  <!-- 6 start branch -->
+  <line x1="595" y1="412" x2="1027" y2="412" stroke="#354039" stroke-width="1.4" marker-end="url(#fs-arrow-ink)"></line>
+  <rect x="699" y="390" width="230" height="17" fill="#F4F0E6"></rect>
+  <text x="814" y="403" text-anchor="middle" font-family="'IBM Plex Mono', monospace" font-size="11" font-weight="500" fill="#141A17">start from point · resume process</text>
+
+  <!-- 7 running -->
+  <line x1="595" y1="448" x2="169" y2="448" stroke="#58635C" stroke-width="1.2" stroke-dasharray="5 4" marker-end="url(#fs-arrow-ink)"></line>
+  <rect x="241" y="426" width="270" height="17" fill="#F4F0E6"></rect>
+  <text x="376" y="439" text-anchor="middle" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#354039">running + port allocated · 318 ms</text>
+
+  <!-- 8 select 1 -->
+  <line x1="162" y1="484" x2="1027" y2="484" stroke="#354039" stroke-width="1.4" marker-end="url(#fs-arrow-ink)"></line>
+  <rect x="720" y="462" width="186" height="17" fill="#F4F0E6"></rect>
+  <text x="813" y="475" text-anchor="middle" font-family="'IBM Plex Mono', monospace" font-size="11" font-weight="500" fill="#141A17">SELECT 1 via public port</text>
+
+  <!-- 9 ready (accent headline) -->
+  <line x1="1034" y1="520" x2="169" y2="520" stroke="#C4402A" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#fs-arrow-accent)"></line>
+  <rect x="673" y="498" width="280" height="17" fill="#F4F0E6"></rect>
+  <text x="813" y="511" text-anchor="middle" font-family="'IBM Plex Mono', monospace" font-size="11.5" font-weight="600" fill="#9E301E">row returned · 344 ms (total 1.71 s)</text>
+
+  <!-- bottom band -->
+  <line x1="48" y1="584" x2="1152" y2="584" stroke="#C9C2B0" stroke-width="1"></line>
+
+  <text x="48" y="612" font-family="'IBM Plex Mono', monospace" font-size="10" font-weight="500" letter-spacing="1.2" fill="#58635C">CAPTURE</text>
+  <text x="48" y="640" font-family="Archivo, 'IBM Plex Sans', sans-serif" font-size="22" font-weight="700" fill="#141A17">0.90 s</text>
+  <text x="48" y="660" font-family="'IBM Plex Mono', monospace" font-size="10" fill="#58635C">point + frozen disks</text>
+
+  <text x="262" y="612" font-family="'IBM Plex Mono', monospace" font-size="10" font-weight="500" letter-spacing="1.2" fill="#58635C">COPY</text>
+  <text x="262" y="640" font-family="Archivo, 'IBM Plex Sans', sans-serif" font-size="22" font-weight="700" fill="#141A17">0.11 s</text>
+  <text x="262" y="660" font-family="'IBM Plex Mono', monospace" font-size="10" fill="#58635C">copy-on-write ×2</text>
+
+  <text x="476" y="612" font-family="'IBM Plex Mono', monospace" font-size="10" font-weight="500" letter-spacing="1.2" fill="#58635C">START</text>
+  <text x="476" y="640" font-family="Archivo, 'IBM Plex Sans', sans-serif" font-size="22" font-weight="700" fill="#141A17">0.32 s</text>
+  <text x="476" y="660" font-family="'IBM Plex Mono', monospace" font-size="10" fill="#58635C">machine running</text>
+
+  <text x="690" y="612" font-family="'IBM Plex Mono', monospace" font-size="10" font-weight="500" letter-spacing="1.2" fill="#58635C">FIRST SQL</text>
+  <text x="690" y="640" font-family="Archivo, 'IBM Plex Sans', sans-serif" font-size="22" font-weight="700" fill="#141A17">0.34 s</text>
+  <text x="690" y="660" font-family="'IBM Plex Mono', monospace" font-size="10" fill="#58635C">SELECT 1 returned</text>
+
+  <text x="936" y="608" font-family="'IBM Plex Mono', monospace" font-size="10" font-weight="500" letter-spacing="1.4" fill="#9E301E">POSTGRES NEVER RESTARTED</text>
+  <text x="936" y="630" font-family="'IBM Plex Sans', sans-serif" font-size="12" fill="#141A17">pg_postmaster_start_time() is identical</text>
+  <text x="936" y="647" font-family="'IBM Plex Sans', sans-serif" font-size="12" fill="#141A17">on writer and branch. No recovery, no replay.</text>
+  <text x="936" y="666" font-family="'IBM Plex Mono', monospace" font-size="10.5" fill="#58635C">baseline pg_dump + restore: 15.22 s</text>
+</svg>
