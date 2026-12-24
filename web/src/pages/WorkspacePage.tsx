@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ChecksResponse, MachineView, StateResponse } from "../../../shared/src/types.ts";
 import type { PageProps } from "../App.tsx";
-import { api, ApiRequestError } from "../api.ts";
+import { api, ApiRequestError, checkErrorMessage } from "../api.ts";
 import { Rail, displayName } from "../components/Rail.tsx";
 import { Stage } from "../components/Stage.tsx";
 import { Toast, type ToastState } from "../components/Toast.tsx";
@@ -48,12 +48,13 @@ export function WorkspacePage({ state, error, refresh }: PageProps) {
   }, [state, machines, selectedId, pendingId]);
 
   const loadChecks = useCallback(async (id: string) => {
-    setChecks((prev) => ({ ...prev, [id]: { ...prev[id], loading: true, error: undefined } }));
+    // Keep the previous error (and data) visible while retrying so the Retry button stays mounted and focused.
+    setChecks((prev) => ({ ...prev, [id]: { ...prev[id], loading: true } }));
     try {
       const data = await api.checks(id);
       setChecks((prev) => ({ ...prev, [id]: { loading: false, data } }));
     } catch (e) {
-      setChecks((prev) => ({ ...prev, [id]: { loading: false, error: errorMessage(e) } }));
+      setChecks((prev) => ({ ...prev, [id]: { loading: false, data: prev[id]?.data, error: checkErrorMessage(e) } }));
     }
   }, []);
 

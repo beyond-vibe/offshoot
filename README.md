@@ -68,7 +68,7 @@ What becomes possible that was difficult or slow before: a writable, isolated co
 - **How each judging criterion is addressed:**
   - *What it does with virtax:* the branch's existence, isolation, lifecycle, promotion and no-restart property all come from virtax primitives (table above); removing points/disk-copy/ports leaves the slow dump/restore baseline.
   - *How hard the problem is:* consistency of a live-forked database under concurrent writes, proof of no restart (`pg_postmaster_start_time()`), point-in-time boundary, divergence witnessed by fixture markers, promotion with compensation and identity verification, cleanup and reconcile, all exercised through a real SDK against a real cluster.
-  - *How well it is built:* typed TypeScript controller with a five-table SQLite state model (plus a pending-release journal), zod-validated HTTP API, single mutation lock, failure compensation and writer-identity verification, 87 automated tests including security/misleading-output and load-gap tests, a designed accessible UI, and a reproducible deciding test (`pnpm deciding-test`). Evidence: [EVIDENCE.md](EVIDENCE.md), [docs/security-review.md](docs/security-review.md), [docs/design-review.md](docs/design-review.md).
+  - *How well it is built:* typed TypeScript controller with a five-table SQLite state model (plus a pending-release journal), zod-validated HTTP API, single mutation lock, failure compensation and writer-identity verification, 89 automated tests including security/misleading-output and load-gap tests, a designed accessible UI, and a reproducible deciding test (`pnpm deciding-test`). Evidence: [EVIDENCE.md](EVIDENCE.md), [docs/security-review.md](docs/security-review.md), [docs/design-review.md](docs/design-review.md).
 
 ## Provenance
 
@@ -163,7 +163,7 @@ pnpm deciding-test --runs 5   # 5 paired runs + control; updates evidence/latest
 | Load during fork (gap/latency phases) | **Real** | `runs[].load.phases` (before/during/after committed, failed, p50/p95, longest no-commit gap; all failures exposed) and `server/test/load.test.ts` (synthetic 400 ms pause detected) |
 | virtax resource IDs | **Real, captured before cleanup** | `evidence/virtax-2026-12-24t01-07-49z.txt` (point, disks, machine, ports, network outputs for all 5 runs); branches are deleted after each run, so IDs are historical — re-run to observe new live resources with `vx` |
 | Lifecycle (hibernate/wake/promote/reset/delete) | **Real** | Browser E2E on the cluster (T14/T17 notes); API + orchestration tests |
-| Controller API, state machine, validation | **Real** | `pnpm test` (87 tests; fake `VirtaxOps` for deterministic failure paths) |
+| Controller API, state machine, validation | **Real** | `pnpm test` (89 tests; fake `VirtaxOps` for deterministic failure paths) |
 | Fixture data | **Synthetic** (not user data) | `fixtures/schema.sql`, `fixtures/seed.sql`; ledger invariant checked |
 | Load generator | **Real Postgres writes**, with `synchronous_commit=off` on the fixture primary | `server/src/services/load.ts`; caveat recorded in evidence |
 | Static showcase / README evidence snapshot | **Recorded snapshot**, not a live app | `showcase/` generated from `evidence/latest.json` (Wave 3), labelled as such |

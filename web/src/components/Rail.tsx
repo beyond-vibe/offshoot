@@ -33,6 +33,10 @@ export function Rail(props: {
   }
   const roots = byParent.get("__root") ?? [];
   const branches = machines.filter((m) => m.kind === "branch").length;
+  const forked = machines
+    .filter((m) => m.kind === "branch" && typeof m.timings?.totalMs === "number")
+    .sort((a, b) => (b.readyAt ?? b.createdAt).localeCompare(a.readyAt ?? a.createdAt))[0];
+  const caption = forkDisabledReason ?? (forked ? `last fork ${((forked.timings?.totalMs ?? 0) / 1000).toFixed(2)} s · measured` : "point + COW · no dump");
 
   const renderNode = (m: MachineView, depth: number): React.ReactNode => {
     const children = byParent.get(m.id) ?? [];
@@ -86,9 +90,7 @@ export function Rail(props: {
         <button type="button" className="btn btn--primary btn--lg rail__fork" onClick={onFork} disabled={!!forkDisabledReason || forkBusy}>
           {forkBusy ? "Forking…" : forkLabel}
         </button>
-        <span className={`rail__caption mono${forkDisabledReason ? " rail__caption--reason" : ""}`}>
-          {forkDisabledReason ?? "≈1 s · no restart · no copy"}
-        </span>
+        <span className={`rail__caption mono${forkDisabledReason ? " rail__caption--reason" : ""}`}>{caption}</span>
       </div>
     </aside>
   );

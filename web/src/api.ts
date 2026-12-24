@@ -26,7 +26,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       headers: { ...(init?.body ? { "content-type": "application/json" } : {}), ...(init?.headers ?? {}) },
     });
   } catch {
-    throw new ApiRequestError("network", "Controller unreachable — start it with pnpm start.", 0);
+    throw new ApiRequestError("network", "Could not reach the controller — retry.", 0);
   }
   if (res.status === 204) return undefined as T;
   let body: unknown = null;
@@ -40,6 +40,16 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ApiRequestError(err?.code ?? "request-failed", err?.message ?? `Request failed (${res.status})`, res.status, err?.detail);
   }
   return body as T;
+}
+
+/** Request-specific message for a failed checks request (never the controller-down banner text). */
+export function checkErrorMessage(e: unknown): string {
+  if (e instanceof ApiRequestError) {
+    if (e.code === "network") return "Could not load checks — controller unreachable. Retry.";
+    return `Could not load checks — ${e.message}`;
+  }
+  const detail = (e as Error)?.message ?? "request failed";
+  return `Could not load checks — ${detail}. Retry.`;
 }
 
 export interface PromoteResponse {
