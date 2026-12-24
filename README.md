@@ -68,7 +68,7 @@ What becomes possible that was difficult or slow before: a writable, isolated co
 - **How each judging criterion is addressed:**
   - *What it does with virtax:* the branch's existence, isolation, lifecycle, promotion and no-restart property all come from virtax primitives (table above); removing points/disk-copy/ports leaves the slow dump/restore baseline.
   - *How hard the problem is:* consistency of a live-forked database under concurrent writes, proof of no restart (`pg_postmaster_start_time()`), point-in-time boundary, divergence witnessed by fixture markers, promotion with compensation and identity verification, cleanup and reconcile, all exercised through a real SDK against a real cluster.
-  - *How well it is built:* typed TypeScript controller with a five-table SQLite state model (plus a pending-release journal), zod-validated HTTP API, single mutation lock, failure compensation and writer-identity verification, 89 automated tests including security/misleading-output and load-gap tests, a designed accessible UI, and a reproducible deciding test (`pnpm deciding-test`). Evidence: [EVIDENCE.md](EVIDENCE.md), [docs/security-review.md](docs/security-review.md), [docs/design-review.md](docs/design-review.md).
+  - *How well it is built:* typed TypeScript controller with a five-table SQLite state model (plus a pending-release journal), zod-validated HTTP API, single mutation lock, failure compensation and writer-identity verification, 91 automated tests including security/misleading-output and load-gap tests, a designed accessible UI, and a reproducible deciding test (`pnpm deciding-test`). Evidence: [EVIDENCE.md](EVIDENCE.md), [docs/security-review.md](docs/security-review.md), [docs/design-review.md](docs/design-review.md).
 
 ## Provenance
 
@@ -136,7 +136,7 @@ Pause/resume/teardown: `bash infra/aws/stop.sh`, `bash infra/aws/start.sh` (refr
 **Development / checks:**
 ```sh
 pnpm typecheck        # tsc for server/shared/scripts and web
-pnpm test             # 63 vitest tests (unit, fake-virtax orchestration, API, evidence, security)
+pnpm test             # 91 vitest tests (unit, fake-virtax orchestration, API, evidence, security)
 pnpm build:web        # Vite production build served by the controller
 pnpm check            # typecheck + test + web build
 pnpm dev              # Vite dev server (5173, proxies /api) + tsx watch controller
@@ -163,7 +163,7 @@ pnpm deciding-test --runs 5   # 5 paired runs + control; updates evidence/latest
 | Load during fork (gap/latency phases) | **Real** | `runs[].load.phases` (before/during/after committed, failed, p50/p95, longest no-commit gap; all failures exposed) and `server/test/load.test.ts` (synthetic 400 ms pause detected) |
 | virtax resource IDs | **Real, captured before cleanup** | `evidence/virtax-2026-12-24t01-07-49z.txt` (point, disks, machine, ports, network outputs for all 5 runs); branches are deleted after each run, so IDs are historical — re-run to observe new live resources with `vx` |
 | Lifecycle (hibernate/wake/promote/reset/delete) | **Real** | Browser E2E on the cluster (T14/T17 notes); API + orchestration tests |
-| Controller API, state machine, validation | **Real** | `pnpm test` (89 tests; fake `VirtaxOps` for deterministic failure paths) |
+| Controller API, state machine, validation | **Real** | `pnpm test` (91 tests; fake `VirtaxOps` for deterministic failure paths) |
 | Fixture data | **Synthetic** (not user data) | `fixtures/schema.sql`, `fixtures/seed.sql`; ledger invariant checked |
 | Load generator | **Real Postgres writes**, with `synchronous_commit=off` on the fixture primary | `server/src/services/load.ts`; caveat recorded in evidence |
 | Static showcase / README evidence snapshot | **Recorded snapshot**, not a live app | `showcase/` generated from `evidence/latest.json` (Wave 3), labelled as such |
@@ -172,7 +172,7 @@ pnpm deciding-test --runs 5   # 5 paired runs + control; updates evidence/latest
 
 ## Security and Reliability
 
-Offshoot is a single-operator tool. The controller binds `127.0.0.1` and has no authentication by design; do not expose it. It holds the virtax operator API key and the Postgres password in gitignored files (`.env` 0600, `.offshoot/secrets.json` 0600) and injects the password into the primary through a virtax secret store. Secrets are never logged, never written to events or evidence, and the static showcase contains none of them.
+Offshoot is a single-operator tool. The controller binds `127.0.0.1` and has no authentication by design; do not expose it. It holds the virtax operator API key and the Postgres password in gitignored files (`.env` 0600, `.offshoot/secrets.json` 0600) and injects the password into the primary through a virtax secret store. Secrets are never logged, never written to events or evidence, and the static showcase contains none of them. `/api/state` exposes only endpoint metadata (host and port, never a password or DSN); the full DSN is returned on demand by `GET /api/machines/:id/dsn` (stable writer port for the verified writer, own port for a branch, 409 `writer-blocked` if writer state is blocked or ambiguous), the UI masks endpoints until **Copy DSN** is clicked, and if the clipboard is denied a dialog shows the DSN in a read-only selected input for manual copy.
 
 The SQL console runs only on non-writer branches, accepts one statement per request (≤ 20 KB, 10 s timeout, 200-row response cap), and rejects transaction control, `COPY`, `ALTER SYSTEM` and database-level DDL. The writer and any branch with children are protected from delete/reset (409), and a server-side branch limit plus a single mutation lock prevent runaway forks. Evidence files are read only after a strict run-id check and path containment check. AWS access is limited by a security group that admits only the operator's current IP; resources are tagged `offshoot=1` and destroyed by `infra/aws/teardown.sh`.
 

@@ -5,6 +5,8 @@ import { api, ApiRequestError, checkErrorMessage } from "../api.ts";
 import { Rail, displayName } from "../components/Rail.tsx";
 import { Stage } from "../components/Stage.tsx";
 import { Toast, type ToastState } from "../components/Toast.tsx";
+import { DsnDialog } from "../components/ConfirmDialog.tsx";
+import { copyText } from "../clipboard.ts";
 
 interface CheckState {
   loading: boolean;
@@ -26,6 +28,7 @@ export function WorkspacePage({ state, error, refresh }: PageProps) {
   const [forking, setForking] = useState(false);
   const [reconciling, setReconciling] = useState(false);
   const [pendingId, setPendingId] = useState<string | null>(null);
+  const [dsnDialog, setDsnDialog] = useState<{ dsn: string; label: string } | null>(null);
 
   const showToast = useCallback((message: string, kind: "info" | "fail" = "info") => {
     setToast({ id: Date.now() + Math.random(), message, kind });
@@ -123,6 +126,22 @@ export function WorkspacePage({ state, error, refresh }: PageProps) {
     [showToast],
   );
 
+  const handleCopyDsn = useCallback(
+    async (id: string, label: string) => {
+      try {
+        const res = await api.dsn(id);
+        const ok = await copyText(res.dsn);
+        if (ok) showToast(`${label} DSN copied`);
+        else setDsnDialog({ dsn: res.dsn, label });
+      } catch (e) {
+        showToast(errorMessage(e), "fail");
+      }
+    },
+    [showToast],
+  );
+
+  const closeDsnDialog = useCallback(() => setDsnDialog(null), []);
+
   if (!state) {
     return (
       <main className="workspace workspace--single">
@@ -217,6 +236,7 @@ export function WorkspacePage({ state, error, refresh }: PageProps) {
             onFork={() => void handleFork()}
             forkDisabledReason={forkReason}
             onCopied={handleCopied}
+            onCopyDsn={() => void handleCopyDsn(selected.id, selected.id === state.writerId ? "Writer" : "Branch")}
             refresh={refresh}
             toast={showToast}
             onDeleted={() => {
@@ -229,6 +249,7 @@ export function WorkspacePage({ state, error, refresh }: PageProps) {
           <p className="muted">Select a database.</p>
         )}
       </section>
+      <DsnDialog open={dsnDialog !== null} dsn={dsnDialog?.dsn ?? ""} label={dsnDialog?.label ?? "Database"} onClose={closeDsnDialog} />
       <Toast toast={toast} onDone={() => setToast(null)} />
     </main>
   );

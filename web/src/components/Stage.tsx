@@ -12,6 +12,7 @@ export interface StageProps {
   onFork: () => void;
   forkDisabledReason: string | null;
   onCopied: (ok: boolean, what?: string) => void;
+  onCopyDsn: () => void;
   refresh: () => void;
   toast: (message: string, kind?: "info" | "fail") => void;
   onDeleted: () => void;
@@ -33,6 +34,7 @@ export function Stage(props: StageProps) {
         onFork={props.onFork}
         forkDisabledReason={props.forkDisabledReason}
         onCopied={props.onCopied}
+        onCopyDsn={props.onCopyDsn}
       />
     );
   }
@@ -45,6 +47,7 @@ export function Stage(props: StageProps) {
       checksError={props.checksError}
       onRunChecks={props.onRunChecks}
       onCopied={props.onCopied}
+      onCopyDsn={props.onCopyDsn}
       refresh={props.refresh}
       toast={props.toast}
       onDeleted={props.onDeleted}

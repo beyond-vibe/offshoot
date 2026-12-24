@@ -2,7 +2,6 @@ import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import type { AppDeps } from "../app.ts";
 import { requireReady } from "../app.ts";
-import { readSecrets } from "../config.ts";
 import type { ClusterInfo, MachineView, StateResponse } from "../../../shared/src/types.ts";
 import { readLoadStats } from "../services/load.ts";
 import { readLatestEvidence, summarizeEvidence } from "../services/evidence.ts";
@@ -19,12 +18,7 @@ export function buildMachineViews(deps: AppDeps): MachineView[] {
       children.set(r.parentId, list);
     }
   }
-  const password = readSecrets(config).pgPassword;
   return rows.map((r) => {
-    let dsn: string | undefined;
-    if (r.port && config.publicHost && password) {
-      dsn = `postgres://${encodeURIComponent(config.pgUser)}:${encodeURIComponent(password)}@${config.publicHost}:${r.port}/${encodeURIComponent(config.pgDb)}`;
-    }
     return {
       id: r.id,
       kind: r.kind,
@@ -47,7 +41,7 @@ export function buildMachineViews(deps: AppDeps): MachineView[] {
       portId: r.portId ?? undefined,
       port: r.port ?? undefined,
       address: r.address ?? undefined,
-      dsn,
+      endpoint: r.port && config.publicHost ? { host: config.publicHost, port: r.port } : undefined,
       timings: r.timings ?? undefined,
       error: r.error ?? undefined,
       createdAt: r.createdAt,
@@ -99,15 +93,9 @@ export function registerStateRoutes(app: FastifyInstance, deps: AppDeps): void {
     const writerId = state.getSetting("writer_machine_id") ?? state.getWriter()?.id ?? null;
     const writerPort = Number(state.getSetting("writer_port"));
     const writerHost = config.publicHost;
-    const password = readSecrets(config).pgPassword;
-    const writerDsn =
-      writerPort > 0 && writerHost && password
-        ? `postgres://${encodeURIComponent(config.pgUser)}:${encodeURIComponent(password)}@${writerHost}:${writerPort}/${encodeURIComponent(config.pgDb)}`
-        : undefined;
     const pendingReleases = state.listPendingReleases();
     const body: StateResponse = {
       writerId,
-      writerDsn,
       writerEndpoint: writerPort > 0 && writerHost ? { host: writerHost, port: writerPort } : undefined,
       writerBlocked: state.getSetting("writer_blocked") ?? null,
       writerVerifiedAt: state.getSetting("writer_verified_at"),

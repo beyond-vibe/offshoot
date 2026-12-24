@@ -2,7 +2,6 @@ import type { ChecksResponse, MachineView, StateResponse } from "../../../shared
 import { Link } from "../router.tsx";
 import { ChecksPanel } from "./ChecksPanel.tsx";
 import { StateChip } from "./StateChip.tsx";
-import { copyText } from "../clipboard.ts";
 
 function fmtInt(n: number | string | undefined | null): string {
   if (n === undefined || n === null || !/^-?\d+$/.test(String(n))) return "—";
@@ -19,8 +18,9 @@ export function WriterStage(props: {
   onFork: () => void;
   forkDisabledReason: string | null;
   onCopied: (ok: boolean, what?: string) => void;
+  onCopyDsn: () => void;
 }) {
-  const { state, machine, checks, checksLoading, checksError, onRunChecks, onFork, forkDisabledReason, onCopied } = props;
+  const { state, machine, checks, checksLoading, checksError, onRunChecks, onFork, forkDisabledReason, onCopyDsn } = props;
   const check = (id: string) => checks?.checks.find((c) => c.id === id);
   const ledger = check("ledger-total");
   const restartHistory = check("restart-history");
@@ -47,12 +47,12 @@ export function WriterStage(props: {
           <StateChip status={machine.status} />
         </div>
         <div className="stage__title-actions">
-          {state.writerDsn && (
+          {state.writerEndpoint && (
             <button
               type="button"
               className="btn btn--ghost btn--sm"
               title="Copy the stable writer DSN (canonical endpoint)"
-              onClick={async () => onCopied(await copyText(state.writerDsn ?? ""), "Writer DSN copied")}
+              onClick={onCopyDsn}
             >
               Copy DSN
             </button>
@@ -116,7 +116,7 @@ export function WriterStage(props: {
         <div className="dsn-line mono">
           <span className="label">Writer DSN</span>
           <code className="dsn-line__code">
-            postgres://{encodeURIComponent("postgres")}:••••••@{state.writerEndpoint.host}:{state.writerEndpoint.port}/appdb
+            postgres://postgres:••••••@{state.writerEndpoint.host}:{state.writerEndpoint.port}/appdb
           </code>
           <span className="muted">stable writer port — Copy DSN copies the full string</span>
         </div>

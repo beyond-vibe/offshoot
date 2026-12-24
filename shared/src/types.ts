@@ -26,8 +26,8 @@ export interface MachineView {
   portId?: string;
   port?: number;
   address?: string;
-  /** Operator UI only (loopback). Never put in events, evidence or logs. */
-  dsn?: string;
+  /** Public host + this machine's own port (no password); the UI renders a masked endpoint from it. */
+  endpoint?: { host: string; port: number };
   timings?: Timings;
   error?: string;
   createdAt: string;
@@ -151,10 +151,16 @@ export interface PendingReleaseView {
   createdAt: string;
 }
 
+export interface DsnResponse {
+  dsn: string;
+  endpoint: "writer" | "own";
+  host: string;
+  port: number;
+}
+
 export interface StateResponse {
   writerId: string | null;
-  /** Canonical writer DSN from the stable writer port. Only the loopback operator UI receives this (see T22g for on-demand copy). */
-  writerDsn?: string;
+  /** Stable writer endpoint metadata (host + port, never the password). The full DSN is fetched on demand. */
   writerEndpoint?: { host: string; port: number };
   writerBlocked?: string | null;
   writerVerifiedAt?: string;

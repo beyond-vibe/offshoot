@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "../src/app.ts";
-import { loadConfig } from "../src/config.ts";
+import { loadConfig, readSecrets } from "../src/config.ts";
 import { openDb } from "../src/db.ts";
 import { State } from "../src/state.ts";
 import { Mutex } from "../src/mutex.ts";
@@ -82,11 +82,13 @@ async function waitIdle(app: FastifyInstance): Promise<void> {
 }
 
 describe("HTTP API", () => {
-  it("reports health and state with a writer DSN (not logged)", async () => {
-    const { app, config } = await makeApp();
+  it("reports health and state with endpoint metadata but no DSN or password", async () => {
+    const { app, config, state } = await makeApp();
+    const password = readSecrets(config).pgPassword!;
     const health = await app.inject({ method: "GET", url: "/api/health" });
     expect(health.statusCode).toBe(200);
     expect(health.json()).toMatchObject({ ok: true, version: "0.1.0" });
+    expect(health.body).not.toContain(password);
 
     const res = await app.inject({ method: "GET", url: "/api/state" });
     expect(res.statusCode).toBe(200);
@@ -94,8 +96,84 @@ describe("HTTP API", () => {
     expect(body.writerId).toBe("primary");
     expect(body.machines).toHaveLength(1);
     expect(body.machines[0]).toMatchObject({ id: "primary", kind: "primary", status: "running", isWriter: true, children: [] });
-    expect(body.machines[0].dsn).toMatch(new RegExp(`^postgres://postgres:[0-9a-f]+@203\\.0\\.113\\.10:\\d+/appdb$`));
+    expect(body.machines[0].dsn).toBeUndefined();
+    expect(body.machines[0].endpoint).toEqual({ host: "203.0.113.10", port: body.machines[0].port });
+    expect(body.writerDsn).toBeUndefined();
+    expect(body.writerEndpoint).toEqual({ host: "203.0.113.10", port: Number(state.getSetting("writer_port")) });
+    expect(res.body).not.toContain(password);
+    expect(res.body).not.toContain("postgres://");
+    expect(JSON.stringify(state.listEvents({ limit: 500 }))).not.toContain(password);
     expect(config.dbPath).toContain(".offshoot");
+  });
+
+  it("returns the writer DSN and own-port DSN on demand, following promotion, and never logs them", async () => {
+    const { app, config, state } = await makeApp();
+    const password = readSecrets(config).pgPassword!;
+    const dsnFor = (port: number) => `postgres://postgres:${password}@203.0.113.10:${port}/appdb`;
+    const writerPort = Number(state.getSetting("writer_port"));
+
+    const eventsBefore = state.listEvents({ limit: 500 }).length;
+    const primaryDsn = await app.inject({ method: "GET", url: "/api/machines/primary/dsn" });
+    expect(primaryDsn.statusCode).toBe(200);
+    expect(primaryDsn.json()).toEqual({ dsn: dsnFor(writerPort), endpoint: "writer", host: "203.0.113.10", port: writerPort });
+    expect(state.listEvents({ limit: 500 }).length).toBe(eventsBefore); // DSN fetch is not an event
+    expect(JSON.stringify(state.listEvents({ limit: 500 }))).not.toContain(password);
+
+    const id = (await app.inject({ method: "POST", url: "/api/branches", payload: {} })).json().id;
+    await waitIdle(app);
+    const branch = state.getMachine(id)!;
+    const branchDsn = await app.inject({ method: "GET", url: `/api/machines/${id}/dsn` });
+    expect(branchDsn.statusCode).toBe(200);
+    expect(branchDsn.json()).toEqual({ dsn: dsnFor(branch.port!), endpoint: "own", host: "203.0.113.10", port: branch.port });
+
+    const promoted = await app.inject({ method: "POST", url: `/api/machines/${id}/promote` });
+    expect(promoted.statusCode).toBe(200);
+    const writerAfter = Number(state.getSetting("writer_port"));
+    expect(writerAfter).toBe(writerPort);
+    const promotedDsn = await app.inject({ method: "GET", url: `/api/machines/${id}/dsn` });
+    expect(promotedDsn.json()).toEqual({ dsn: dsnFor(writerPort), endpoint: "writer", host: "203.0.113.10", port: writerPort });
+    const oldWriter = state.getMachine("primary")!;
+    expect(oldWriter.port).not.toBe(writerPort);
+    const oldWriterDsn = await app.inject({ method: "GET", url: "/api/machines/primary/dsn" });
+    expect(oldWriterDsn.json()).toEqual({ dsn: dsnFor(oldWriter.port!), endpoint: "own", host: "203.0.113.10", port: oldWriter.port });
+
+    const stateRes = await app.inject({ method: "GET", url: "/api/state" });
+    expect(stateRes.body).not.toContain(password);
+    expect(stateRes.body).not.toContain("postgres://");
+    expect(JSON.stringify(state.listEvents({ limit: 500 }))).not.toContain(password);
+    expect(JSON.stringify(state.listEvents({ limit: 500 }))).not.toContain("postgres://");
+
+    const missing = await app.inject({ method: "GET", url: "/api/machines/b-0000/dsn" });
+    expect(missing.statusCode).toBe(404);
+    expect(missing.json().error.code).toBe("no-such-machine");
+    expect(missing.body).not.toContain(password);
+  });
+
+  it("refuses a DSN when the writer is blocked, ambiguous, or a machine has no port", async () => {
+    const { app, config, state } = await makeApp();
+    const password = readSecrets(config).pgPassword!;
+    state.setSetting("writer_blocked", "stable writer port points at mch_wrong");
+    const blocked = await app.inject({ method: "GET", url: "/api/machines/primary/dsn" });
+    expect(blocked.statusCode).toBe(409);
+    expect(blocked.json().error.code).toBe("writer-blocked");
+    expect(blocked.body).not.toContain(password);
+    expect(blocked.body).not.toContain("postgres://");
+    state.deleteSetting("writer_blocked");
+
+    const id = (await app.inject({ method: "POST", url: "/api/branches", payload: {} })).json().id;
+    await waitIdle(app);
+    state.setSetting("writer_machine_id", id); // rows still say primary is writer: ambiguous
+    for (const machine of ["primary", id]) {
+      const res = await app.inject({ method: "GET", url: `/api/machines/${machine}/dsn` });
+      expect(res.statusCode).toBe(409);
+      expect(res.json().error.code).toBe("writer-blocked");
+    }
+
+    state.insertMachine({ id: "b-0f0f", kind: "branch", name: "offshoot-b-0f0f", parentId: "primary", status: "failed", createdAt: new Date().toISOString() });
+    const noPort = await app.inject({ method: "GET", url: "/api/machines/b-0f0f/dsn" });
+    expect(noPort.statusCode).toBe(409);
+    expect(noPort.json().error.code).toBe("no-port");
+    expect(noPort.body).not.toContain(password);
   });
 
   it("validates input and forks a branch in the background", async () => {

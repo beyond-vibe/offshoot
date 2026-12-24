@@ -3,6 +3,7 @@ import { assertWriterNotBlocked, requireReady, type AppDeps, type ReadyDeps } fr
 import { OffshootError } from "../errors.ts";
 import { BusyError } from "../mutex.ts";
 import { parseWith } from "../http.ts";
+import { readSecrets } from "../config.ts";
 import { machineIdParam, sqlRequest } from "../../../shared/src/schemas.ts";
 import {
   assertResettable,
@@ -32,7 +33,53 @@ function forkDeps(ready: ReadyDeps) {
   return { ops: ready.ops, state: ready.state, config: ready.config, sql: ready.sql };
 }
 
+function buildDsn(config: AppDeps["config"], password: string, host: string, port: number): string {
+  return `postgres://${encodeURIComponent(config.pgUser)}:${encodeURIComponent(password)}@${host}:${port}/${encodeURIComponent(config.pgDb)}`;
+}
+
 export function registerMachineRoutes(app: FastifyInstance, deps: AppDeps): void {
+  app.get("/api/machines/:id/dsn", async (request) => {
+    const ready = requireReady(deps);
+    const { id } = parseWith(machineIdParam, request.params);
+    const { state, config } = ready;
+    const m = state.getMachine(id);
+    if (!m) throw new OffshootError("no-such-machine", `no machine ${id}`, 404);
+
+    const blocked = state.getSetting("writer_blocked");
+    if (blocked) throw new OffshootError("writer-blocked", `Writer state is blocked: ${blocked}. Run reconcile.`, 409);
+    const currentWriterId = writerId(state);
+    const isWriterRow = m.isWriter;
+    const isWriterId = currentWriterId === m.id;
+    if (isWriterRow !== isWriterId) {
+      throw new OffshootError("writer-blocked", "Writer state is ambiguous; run reconcile before copying a DSN.", 409);
+    }
+    const password = readSecrets(config).pgPassword;
+    if (!config.publicHost || !password) throw new OffshootError("not-configured", "Postgres endpoint is not configured; run pnpm setup:primary", 503);
+
+    if (isWriterRow) {
+      const writerPort = Number(state.getSetting("writer_port"));
+      const writerPortId = state.getSetting("writer_port_id");
+      if (!writerPortId || !Number.isFinite(writerPort) || writerPort <= 0) {
+        throw new OffshootError("writer-blocked", "Writer state is ambiguous: the stable writer port is not recorded; run reconcile.", 409);
+      }
+      if (m.status !== "running") throw new OffshootError("not-running", `the writer ${m.name} is ${m.status}`, 409);
+      return {
+        dsn: buildDsn(config, password, config.publicHost, writerPort),
+        endpoint: "writer" as const,
+        host: config.publicHost,
+        port: writerPort,
+      };
+    }
+
+    if (!m.port) throw new OffshootError("no-port", `${m.name} has no public port yet`, 409);
+    return {
+      dsn: buildDsn(config, password, config.publicHost, m.port),
+      endpoint: "own" as const,
+      host: config.publicHost,
+      port: m.port,
+    };
+  });
+
   app.get("/api/machines/:id/checks", async (request) => {
     const ready = requireReady(deps);
     const { id } = parseWith(machineIdParam, request.params);

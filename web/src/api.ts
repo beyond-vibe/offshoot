@@ -1,5 +1,6 @@
 import type {
   ChecksResponse,
+  DsnResponse,
   EvidenceFile,
   MachineView,
   StateResponse,
@@ -63,6 +64,7 @@ export const api = {
   fork: (parentId?: string, label?: string) =>
     request<{ id: string }>("/api/branches", { method: "POST", body: JSON.stringify({ ...(parentId ? { parentId } : {}), ...(label ? { label } : {}) }) }),
   checks: (id: string) => request<ChecksResponse>(`/api/machines/${encodeURIComponent(id)}/checks`),
+  dsn: (id: string) => request<DsnResponse>(`/api/machines/${encodeURIComponent(id)}/dsn`),
   sql: (id: string, sql: string) =>
     request<SqlResponse>(`/api/machines/${encodeURIComponent(id)}/sql`, { method: "POST", body: JSON.stringify({ sql }) }),
   hibernate: (id: string) => request<MachineView>(`/api/machines/${encodeURIComponent(id)}/hibernate`, { method: "POST" }),

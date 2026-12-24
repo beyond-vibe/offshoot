@@ -540,3 +540,22 @@ table.data tr:last-child td {
     min-height: 36px;
   }
 }
+
+
+.dialog__hint {
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.dsn-input {
+  width: 100%;
+  margin-top: 6px;
+  padding: 10px 12px;
+  border: var(--border-strong);
+  background: var(--stage);
+  color: var(--stage-ink);
+  font-size: 12px;
+  line-height: 1.4;
+}

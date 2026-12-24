@@ -1,7 +1,6 @@
 import { useMemo, useState } from "react";
 import type { ChecksResponse, MachineView, StateResponse } from "../../../shared/src/types.ts";
 import { api, ApiRequestError } from "../api.ts";
-import { copyText } from "../clipboard.ts";
 import { ChecksPanel } from "./ChecksPanel.tsx";
 import { ConfirmDialog } from "./ConfirmDialog.tsx";
 import { EventsPanel } from "./EventsPanel.tsx";
@@ -23,12 +22,13 @@ export function BranchStage(props: {
   checksError: string | null;
   onRunChecks: () => void;
   onCopied: (ok: boolean, what?: string) => void;
+  onCopyDsn: () => void;
   refresh: () => void;
   toast: (message: string, kind?: "info" | "fail") => void;
   onDeleted: () => void;
   onSelect: (id: string) => void;
 }) {
-  const { state, machine, checks, checksLoading, checksError, onRunChecks, onCopied, refresh, toast, onDeleted, onSelect } = props;
+  const { state, machine, checks, checksLoading, checksError, onRunChecks, onCopied, onCopyDsn, refresh, toast, onDeleted, onSelect } = props;
   const [dialog, setDialog] = useState<DialogKind | null>(null);
   const [working, setWorking] = useState(false);
   const events = useMemo(() => state.events.filter((e) => e.machineId === machine.id), [state.events, machine.id]);
@@ -163,12 +163,12 @@ export function BranchStage(props: {
           {machine.label && <span className="stage__label-chip mono">{machine.label}</span>}
         </div>
         <div className="stage__title-actions">
-          {machine.dsn && (
+          {machine.endpoint && (
             <button
               type="button"
               className="btn btn--ghost btn--sm"
               title="Copy this branch's own-port DSN (private endpoint, not the writer endpoint)"
-              onClick={async () => onCopied(await copyText(machine.dsn ?? ""), "Branch DSN copied")}
+              onClick={onCopyDsn}
             >
               Copy DSN
             </button>
@@ -256,6 +256,16 @@ export function BranchStage(props: {
       {asleep && <p className="stage__note">Branch is asleep. Wake it to run checks and SQL.</p>}
       {machine.status === "failed" && (
         <p className="stage__note">This fork failed{machine.error ? ` (${machine.error})` : ""}. Delete it and fork again from the writer.</p>
+      )}
+
+      {machine.endpoint && (
+        <div className="dsn-line mono">
+          <span className="label">Branch DSN</span>
+          <code className="dsn-line__code">
+            postgres://postgres:••••••@{machine.endpoint.host}:{machine.endpoint.port}/appdb
+          </code>
+          <span className="muted">own port, not the writer endpoint — Copy DSN fetches the full string on demand</span>
+        </div>
       )}
 
       <ConfirmDialog

@@ -7,6 +7,7 @@ export async function copyText(text: string): Promise<boolean> {
   } catch {
     /* fall through to the legacy path */
   }
+  const previous = document.activeElement as HTMLElement | null;
   try {
     const ta = document.createElement("textarea");
     ta.value = text;
@@ -20,5 +21,8 @@ export async function copyText(text: string): Promise<boolean> {
     return ok;
   } catch {
     return false;
+  } finally {
+    // The temporary textarea stole focus; put it back so dialogs and keyboard navigation can restore/focus correctly.
+    if (previous && previous.isConnected) previous.focus?.();
   }
 }
