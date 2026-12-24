@@ -1,0 +1,435 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Offshoot — fork a running Postgres mid-write (recorded run)</title>
+<meta name="description" content="Offshoot forks a running Postgres 17 database into an isolated, writable branch on virtax without dump/restore or a Postgres restart. Recorded evidence snapshot, not a live demo." />
+<meta name="theme-color" content="#f4f0e6" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='2.5' fill='%23141A17'/%3E%3Cpath d='M8 18.5 V6.2' stroke='%23F1ECDF' stroke-width='2.3' stroke-linecap='round'/%3E%3Cpath d='M8 13.2 L14.6 7.4' stroke='%23F1ECDF' stroke-width='2.3' stroke-linecap='round'/%3E%3Ccircle cx='16.6' cy='5.8' r='2.5' fill='%23C4402A'/%3E%3C/svg%3E" />
+<link rel="stylesheet" href="showcase.css" />
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top__inner">
+    <a class="wordmark" href="https://github.com/beyond-vibe/offshoot" aria-label="Offshoot repository on GitHub">
+      <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" rx="2.5" fill="#141A17"/><path d="M8 18.5 V6.2" stroke="#F1ECDF" stroke-width="2.3" stroke-linecap="round"/><path d="M8 13.2 L14.6 7.4" stroke="#F1ECDF" stroke-width="2.3" stroke-linecap="round"/><circle cx="16.6" cy="5.8" r="2.5" fill="#C4402A"/></svg>
+      <span>Offshoot</span>
+    </a>
+    <nav class="top__nav" aria-label="Evidence links">
+      <a href="https://github.com/beyond-vibe/offshoot">Repository ↗</a>
+      <a href="https://github.com/beyond-vibe/offshoot/blob/main/EVIDENCE.md">EVIDENCE.md ↗</a>
+      <a href="evidence.json">evidence.json ↗</a>
+    </nav>
+  </div>
+  <div class="snapshot-bar"><div>
+    <span class="snapshot-bar__tag">Recorded run — snapshot of evidence, not a live demo</span>
+    <span>run 2026-12-24t02-13-06z · 2026-12-24 · virtax f4b34be023851dd2 · Postgres 17.12</span>
+  </div></div>
+</header>
+
+<main id="main">
+  <section class="hero" aria-label="Offshoot">
+    <span class="label">Live-fork Postgres on virtax</span>
+    <h1>Fork a running Postgres mid-write.</h1>
+    <p class="hero__lede">Offshoot captures a running Postgres machine — memory, cache and disks — as a virtax point, copies its frozen disks copy-on-write, starts a branch machine on an isolated network, and returns a writable DSN. No dump, no restore, no Postgres restart.</p>
+    <div class="hero__links">
+      <a class="btn btn--ink" href="https://github.com/beyond-vibe/offshoot/blob/main/EVIDENCE.md">Read the evidence →</a>
+      <a class="btn" href="evidence.json">Download evidence JSON</a>
+      <a class="btn" href="https://github.com/beyond-vibe/offshoot">Repository on GitHub ↗</a>
+    </div>
+  </section>
+
+  <section class="stats" aria-label="Recorded result">
+    <div class="stat">
+      <span class="label">Fork to first SQL · slowest of 5</span>
+      <span class="stat__value">2.23 s</span>
+      <span class="stat__sub">range 1.47 s–2.23 s across 5 runs · click→writable 1.49 s–2.24 s</span>
+    </div>
+    <div class="stat">
+      <span class="label">Matched dump + restore baseline</span>
+      <span class="stat__value">16.88 s</span>
+      <span class="stat__sub">pg_dump -Fc + createdb + pg_restore, load paused, same dataset and machine (range 12.49 s–19.18 s)</span>
+    </div>
+    <div class="stat">
+      <span class="label">Faster than dump/restore</span>
+      <span class="stat__value">7.6×</span>
+      <span class="stat__sub">all 5 runs 7.6–12.8× · gate ≥ 5×</span>
+    </div>
+    <div class="stat">
+      <span class="label">Checks &amp; runs</span>
+      <span class="stat__value">12/12 · 5/5</span>
+      <span class="stat__sub">checks pass in headline run · every run passed · 0 failed writer transactions</span>
+    </div>
+  </section>
+
+  <section aria-label="Problem">
+    <div class="section-head"><h2>The copy problem</h2><span class="label">Why this exists</span></div>
+    <div class="two-col">
+      <div>
+        <p>A production-sized Postgres is hard to copy while it is running. <span class="code">pg_dump</span> plus restore takes seconds to minutes, drifts from the source and makes a logical copy without the running process. <span class="code">CREATE DATABASE … TEMPLATE</span> refuses while sessions are connected; thin-clone systems need a storage host and a Postgres restart or WAL recovery; hosted branching services require moving production to the host.</p>
+        <p>Offshoot instead treats the whole Postgres machine as the unit to fork. The branch is an isolated, separately addressable, writable Postgres that answers SQL on its own port, keeps the parent's processes and can be hibernated, reset, promoted to writer, or deleted.</p>
+      </div>
+      <div class="panel">
+        <h3>What the branch gives you</h3>
+        <ul class="clean">
+          <li>Point-in-time data without a logical rebuild</li>
+          <li>An isolated <span class="code">offshoot-branches</span> network and its own public port</li>
+          <li>Writable SQL console on branches only; the writer stays read-only</li>
+          <li>Promotion by re-pointing one stable writer port, with verified rollback</li>
+          <li>Journaled cleanup, reconcile and pending-release retry</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section aria-label="Method and results">
+    <div class="section-head"><h2>What the recorded run measured</h2><span class="label">2026-12-24t02-13-06z</span></div>
+    <p>20,000 accounts, 1,407,702 transfers and as many events in a 486.2 MiB Postgres 17.12 fixture on AWS ap-southeast-1 (one m8i.xlarge worker, nested virtualization). 5 product runs (run 1 cold, later runs warm): forks ran back-to-back under 8 concurrent writers, then the raw SDK control, then the matched <span class="code">pg_dump</span> + restore baselines with load paused. An unmeasured warm-up point capture and removal (0.99 s) preceded run 1 to reset virtax's accumulated memory layer; it is disclosed in the caveats.</p>
+
+    <div class="bars" aria-label="Fork versus dump and restore">
+      <div class="bar-row">
+        <div class="bar-row__label"><span class="mono">pg_dump + restore</span><span class="muted">baseline · load paused · headline run</span></div>
+        <div class="bar-row__track"><div class="bar-row__fill bar-row__fill--base" style="width:100%"></div></div>
+        <span class="bar-row__value">16.88 s</span>
+      </div>
+      <div class="bar-row">
+        <div class="bar-row__label"><span class="mono">Offshoot fork</span><span class="muted">point + COW copies + machine · under load</span></div>
+        <div class="bar-row__track"><div class="bar-row__fill bar-row__fill--fork" style="width:13.2%"></div></div>
+        <span class="bar-row__value">2.23 s</span>
+      </div>
+      <p class="caption">Headline is run 1 (slowest run): capture 960 ms · disk copy 119 ms · start 327 ms · first SQL 345 ms · click→writable 2242 ms. Baseline: pg_dump -Fc + createdb + pg_restore + row-count check, inside the writer machine with write load paused; temporary database dropped.</p>
+    </div>
+
+    <h3>Runs</h3>
+    <div class="table-wrap"><table class="data">
+      <thead><tr><th>Run</th><th>Condition</th><th>Fork</th><th>Click→writable</th><th>Baseline</th><th>Ratio</th><th>Failed tx</th><th>Longest gap during</th><th>Checks</th><th>Result</th></tr></thead>
+      <tbody><tr>
+        <td class="num">1 · headline</td>
+        <td>cold</td>
+        <td class="num">2.23 s</td>
+        <td class="num">2.24 s</td>
+        <td class="num">16.88 s</td>
+        <td class="num">7.6×</td>
+        <td class="num">0</td>
+        <td class="num">252 ms</td>
+        <td class="num">12/12</td>
+        <td><span class="stamp stamp--pass">PASS</span></td>
+      </tr><tr>
+        <td class="num">2</td>
+        <td>warm</td>
+        <td class="num">1.47 s</td>
+        <td class="num">1.49 s</td>
+        <td class="num">18.86 s</td>
+        <td class="num">12.8×</td>
+        <td class="num">0</td>
+        <td class="num">164 ms</td>
+        <td class="num">12/12</td>
+        <td><span class="stamp stamp--pass">PASS</span></td>
+      </tr><tr>
+        <td class="num">3</td>
+        <td>warm</td>
+        <td class="num">1.60 s</td>
+        <td class="num">1.61 s</td>
+        <td class="num">19.18 s</td>
+        <td class="num">12×</td>
+        <td class="num">0</td>
+        <td class="num">280 ms</td>
+        <td class="num">12/12</td>
+        <td><span class="stamp stamp--pass">PASS</span></td>
+      </tr><tr>
+        <td class="num">4</td>
+        <td>warm</td>
+        <td class="num">1.54 s</td>
+        <td class="num">1.56 s</td>
+        <td class="num">12.49 s</td>
+        <td class="num">8.1×</td>
+        <td class="num">0</td>
+        <td class="num">192 ms</td>
+        <td class="num">12/12</td>
+        <td><span class="stamp stamp--pass">PASS</span></td>
+      </tr><tr>
+        <td class="num">5</td>
+        <td>warm</td>
+        <td class="num">1.61 s</td>
+        <td class="num">1.62 s</td>
+        <td class="num">15.43 s</td>
+        <td class="num">9.6×</td>
+        <td class="num">0</td>
+        <td class="num">293 ms</td>
+        <td class="num">12/12</td>
+        <td><span class="stamp stamp--pass">PASS</span></td>
+      </tr></tbody>
+    </table></div>
+    <p class="caption">“Longest gap during” is the longest interval between consecutive commits in the load generator during capture→ready (zero failed transactions can still hide a commit pause; all failures are exposed in evidence.json).</p>
+
+    <h3>Direct raw-SDK control <span class="muted" style="font-family:var(--font-mono);font-size:11px;font-weight:400;text-transform:uppercase;letter-spacing:.08em">informational, not a gate</span></h3>
+    <p>5 raw virtax SDK sequences (capture → disk copies → machine → port → <span class="code">SELECT 1</span>), bypassing controller state, events and witness markers, in a separate 8-writer load session: 5/5 ok · min 1.15 s · median 1.23 s · max 5.28 s. </p>
+    <div class="table-wrap"><table class="data">
+        <thead><tr><th>Control run</th><th>Result</th><th>Total</th><th>Capture</th><th>Copy</th><th>Create</th><th>First SQL</th></tr></thead>
+        <tbody><tr>
+              <td class="num">1</td>
+              <td><span class="stamp stamp--pass">OK</span></td>
+              <td class="num">1.21 s</td>
+              <td class="num">0.51 s</td>
+              <td class="num">0.10 s</td>
+              <td class="num">0.24 s</td>
+              <td class="num">0.36 s</td>
+            </tr><tr>
+              <td class="num">2</td>
+              <td><span class="stamp stamp--pass">OK</span></td>
+              <td class="num">1.23 s</td>
+              <td class="num">0.53 s</td>
+              <td class="num">0.10 s</td>
+              <td class="num">0.24 s</td>
+              <td class="num">0.36 s</td>
+            </tr><tr>
+              <td class="num">3</td>
+              <td><span class="stamp stamp--pass">OK</span></td>
+              <td class="num">5.28 s</td>
+              <td class="num">4.58 s</td>
+              <td class="num">0.10 s</td>
+              <td class="num">0.24 s</td>
+              <td class="num">0.35 s</td>
+            </tr><tr>
+              <td class="num">4</td>
+              <td><span class="stamp stamp--pass">OK</span></td>
+              <td class="num">1.15 s</td>
+              <td class="num">0.40 s</td>
+              <td class="num">0.10 s</td>
+              <td class="num">0.28 s</td>
+              <td class="num">0.37 s</td>
+            </tr><tr>
+              <td class="num">5</td>
+              <td><span class="stamp stamp--pass">OK</span></td>
+              <td class="num">1.23 s</td>
+              <td class="num">0.54 s</td>
+              <td class="num">0.10 s</td>
+              <td class="num">0.24 s</td>
+              <td class="num">0.36 s</td>
+            </tr></tbody>
+      </table></div>
+    <p class="caption">Platform-only control, not a product run and not a gate. Control forks ran back-to-back in a dedicated 8-writer load session after the product forks and before the baselines, so they share the same warm point-capture state with no restore between runs. It separates virtax platform speed from the Offshoot controller layer; this is not a claim that the product is faster.</p>
+  </section>
+
+  <section aria-label="Checks">
+    <div class="section-head"><h2>Checks — headline run 1</h2><span class="label">12/12 pass</span></div>
+    <p>Checked on the branch and writer through real SQL. Continuity compares the parent's <span class="code">pg_postmaster_start_time()</span> before and after capture with the branch at readiness; witness markers are fixture-level committed rows; pairing requires 1:1 transfers and events in both directions.</p>
+    <div class="table-wrap"><table class="data">
+      <thead><tr><th>Check</th><th>Expected</th><th>Observed</th><th>Result</th></tr></thead>
+      <tbody><tr>
+        <td class="wrap"><span class="check-label">Ledger total holds</span><span class="check-note">SUM(accounts.balance) equals the seeded ledger total</span></td>
+        <td>2,000,000,000</td>
+        <td>2,000,000,000</td>
+        <td><span class="stamp stamp--pass">PASS</span></td>
+      </tr><tr>
+        <td class="wrap"><span class="check-label">Transfers and events paired 1:1</span><span class="check-note">1,407,830 transfers, 1,407,830 events</span></td>
+        <td>0 unmatched, 0 duplicates, equal counts</td>
+        <td>0 unmatched transfers · 0 orphan events · 0 duplicate pairs</td>
+        <td><span class="stamp stamp--pass">PASS</span></td>
+      </tr><tr>
+        <td class="wrap"><span class="check-label">Postgres never restarted</span><span class="check-note">pg_postmaster_start_time() equals the parent&#39;s start immediately before capture</span></td>
+        <td>2026-12-24T01:47:41Z</td>
+        <td>2026-12-24T01:47:41Z</td>
+        <td><span class="stamp stamp--pass">PASS</span></td>
+      </tr><tr>
+        <td class="wrap"><span class="check-label">Branch is point-in-time</span><span class="check-note">parent is 18 transfers ahead (writes after capture are absent)</span></td>
+        <td>&lt;= parent max 1,407,873</td>
+        <td>branch max 1,407,855</td>
+        <td><span class="stamp stamp--pass">PASS</span></td>
+      </tr><tr>
+        <td class="wrap"><span class="check-label">Pre-capture marker present on branch</span><span class="check-note">committed on the parent before the point was captured</span></td>
+        <td>44bef9a8… present</td>
+        <td>present</td>
+        <td><span class="stamp stamp--pass">PASS</span></td>
+      </tr><tr>
+        <td class="wrap"><span class="check-label">Post-capture marker absent from branch</span><span class="check-note">committed on the parent after capture while load continued</span></td>
+        <td>7ee4e2cc… absent</td>
+        <td>absent</td>
+        <td><span class="stamp stamp--pass">PASS</span></td>
+      </tr><tr>
+        <td class="wrap"><span class="check-label">Branch token stays on the branch</span><span class="check-note">token 5e2ea263… unique per fork; reset issues a new token</span></td>
+        <td>on branch; absent on parent and siblings</td>
+        <td>branch has token · parent absent · siblings 0 present / 0 checked</td>
+        <td><span class="stamp stamp--pass">PASS</span></td>
+      </tr><tr>
+        <td class="wrap"><span class="check-label">Parent and branch Postgres start times are identical</span><span class="check-note">measured against the parent&#39;s real start time at capture, not the provisioning-time value</span></td>
+        <td>2026-12-24T01:47:41Z before + after capture</td>
+        <td>before 2026-12-24T01:47:41Z · after 2026-12-24T01:47:41Z · branch 2026-12-24T01:47:41Z</td>
+        <td><span class="stamp stamp--pass">PASS</span></td>
+      </tr><tr>
+        <td class="wrap"><span class="check-label">Branch ready in under 5 s</span><span class="check-note">fork request handling to first successful SELECT 1 on the branch</span></td>
+        <td>&lt;= 5000 ms</td>
+        <td>2227 ms</td>
+        <td><span class="stamp stamp--pass">PASS</span></td>
+      </tr><tr>
+        <td class="wrap"><span class="check-label">Writer had 0 failed transactions during capture + fork</span><span class="check-note">151 transactions committed during the window (capture → ready + 2 s)</span></td>
+        <td>0 failed</td>
+        <td>0 failed</td>
+        <td><span class="stamp stamp--pass">PASS</span></td>
+      </tr><tr>
+        <td class="wrap"><span class="check-label">Writes after capture are absent from the branch</span><span class="check-note">point-in-time snapshot plus fixture witness markers, not a replica</span></td>
+        <td>branch max &lt; writer max (writer 1407990)</td>
+        <td>branch max 1407855</td>
+        <td><span class="stamp stamp--pass">PASS</span></td>
+      </tr><tr>
+        <td class="wrap"><span class="check-label">At least 5× faster than dump/restore</span></td>
+        <td>&gt;= 5× baseline (16879 ms)</td>
+        <td>7.6×</td>
+        <td><span class="stamp stamp--pass">PASS</span></td>
+      </tr></tbody>
+    </table></div>
+
+    <h3>Load phases during the headline fork</h3>
+    
+    <div class="phase-grid">
+      
+        <div class="phase">
+          <span class="label">Before capture</span>
+          <div class="phase__value">112 <span class="muted" style="font-size:12px;font-family:var(--font-mono);font-weight:400">committed</span></div>
+          <div class="phase__sub">0 failed · p50 213.5 ms · p95 226.6 ms<br>longest no-commit gap 209 ms · load warm-up and wait</div>
+        </div>
+        <div class="phase">
+          <span class="label">Capture → ready</span>
+          <div class="phase__value">64 <span class="muted" style="font-size:12px;font-family:var(--font-mono);font-weight:400">committed</span></div>
+          <div class="phase__sub">0 failed · p50 222.2 ms · p95 265.7 ms<br>longest no-commit gap 252 ms · point capture, copy, start, SELECT 1</div>
+        </div>
+        <div class="phase">
+          <span class="label">Ready → stop</span>
+          <div class="phase__value">87 <span class="muted" style="font-size:12px;font-family:var(--font-mono);font-weight:400">committed</span></div>
+          <div class="phase__sub">0 failed · p50 212.6 ms · p95 230.4 ms<br>longest no-commit gap 136 ms · two seconds of load after ready</div>
+        </div>
+    </div>
+    <p class="caption">All failures in this run's load: none. Total: 263 committed · 0 failed · 0 rolled back · p50 213.5 ms · p95 242.8 ms.</p>
+  </section>
+
+  <section aria-label="Virtax primitives">
+    <div class="section-head"><h2>virtax primitives in this run</h2><span class="label">Resource IDs from the recorded evidence</span></div>
+    <div class="prim-grid">
+      <div>
+        <p>Every fork call goes through the virtax SDK in <span class="code">server/src/virtax/client.ts</span>; routes and services never call virtax directly.</p>
+        <ul class="clean">
+          <li><strong>Point</strong> — freezes the running writer's memory and disks; kept for reset, children and cleanup.</li>
+          <li><strong>Disk copy-on-write</strong> — copies the point's frozen boot and data disks in parallel; shares storage until the branch writes.</li>
+          <li><strong>Machine from point</strong> — resumes Postgres in memory on the isolated <span class="code">offshoot-branches</span> network.</li>
+          <li><strong>Public port + port.point</strong> — per-branch own port and one stable writer port; promotion re-points it with target readback and SQL marker identity verification.</li>
+          <li><strong>Networks</strong> — primary and branches have separate virtax networks; branch public ports are restricted by the AWS operator-IP security group.</li>
+          <li><strong>Hibernate / wake</strong> — idle branches release the worker and resume on the same port with the same Postgres start time.</li>
+          <li><strong>Secret store</strong> — <span class="code">offshoot-pg</span> injects the Postgres password via a <span class="code">SecretRef</span>; branches inherit it through the point.</li>
+        </ul>
+      </div>
+      <div class="table-wrap"><table class="data" style="min-width:0">
+        <thead><tr><th>Kind</th><th>ID</th><th>Name</th><th>Phase</th></tr></thead>
+        <tbody><tr>
+        <td>machine</td>
+        <td><span class="res-id">mch_d004df61337190f0f44a</span></td>
+        <td>offshoot-b-10a8</td>
+        <td>running (branch)</td>
+      </tr><tr>
+        <td>point</td>
+        <td><span class="res-id">pnt_384a0dc68f6a34e90382</span></td>
+        <td>offshoot-b-10a8-from-1</td>
+        <td>ready</td>
+      </tr><tr>
+        <td>disk</td>
+        <td><span class="res-id">dsk_60d85107ff86e9b575d0</span></td>
+        <td>branch boot (COW copy)</td>
+        <td>—</td>
+      </tr><tr>
+        <td>disk</td>
+        <td><span class="res-id">dsk_ef81df5ccfb2629946a5</span></td>
+        <td>branch data (COW copy)</td>
+        <td>—</td>
+      </tr><tr>
+        <td>port</td>
+        <td><span class="res-id">prt_34c1ccfc4c0cb029bf2b</span></td>
+        <td>172.31.42.204:31338</td>
+        <td>branch public port</td>
+      </tr><tr>
+        <td>network</td>
+        <td><span class="res-id">net_cfbaf1aa657bd2c93ef8</span></td>
+        <td>offshoot-branches</td>
+        <td>—</td>
+      </tr><tr>
+        <td>machine</td>
+        <td><span class="res-id">mch_42906019173dc21dd9d4</span></td>
+        <td>offshoot-primary</td>
+        <td>running (writer)</td>
+      </tr><tr>
+        <td>port</td>
+        <td><span class="res-id">prt_192343f7b0d8abaec55c</span></td>
+        <td>writer entry port :31463</td>
+        <td>stable writer port</td>
+      </tr><tr>
+        <td>port</td>
+        <td><span class="res-id">prt_fb1dbfd23749b4835051</span></td>
+        <td>writer own port :32014</td>
+        <td>—</td>
+      </tr></tbody>
+      </table></div>
+    </div>
+    <p class="caption">Historical IDs from run 2026-12-24t02-13-06z; the branch and its point/disks/port are deleted after the run, as is the standard cleanup path. The primary machine and stable writer port remain.</p>
+  </section>
+
+  <section aria-label="Run it yourself">
+    <div class="section-head"><h2>Inspect or reproduce</h2><span class="label">Local controller + your own virtax cluster</span></div>
+    <div class="two-col">
+      <div>
+        <p><strong>In 60 seconds, no cluster:</strong> read <a href="https://github.com/beyond-vibe/offshoot/blob/main/EVIDENCE.md">EVIDENCE.md</a>, open <a href="evidence.json">evidence.json</a> and the <a href="https://github.com/beyond-vibe/offshoot/tree/main/evidence">evidence folder</a> (including the kept failed cold-capture runs), and look at the <a href="https://github.com/beyond-vibe/offshoot/tree/main/docs/screenshots">screenshots</a>.</p>
+        <p><strong>Reproduce on AWS</strong> (about 8–10 minutes the first time): the scripts provision two EC2 instances in <span class="code">ap-southeast-1</span> (<span class="code">m7i.large</span> control+ingress, <span class="code">m8i.xlarge</span> worker with nested virtualization), install virtax 0.1.19, and seed a 1.4M-row Postgres 17 fixture into an S3 pool.</p>
+        <p><strong>Cost:</strong> roughly <strong>$8/day</strong> while both instances run; about <strong>$0.27/day</strong> stopped (EBS + Elastic IPs). <span class="code">teardown.sh --yes --purge-bucket</span> removes the cluster, bucket and IAM role.</p>
+      </div>
+      <div>
+        <pre class="code-block">git clone https://github.com/beyond-vibe/offshoot.git
+cd offshoot
+pnpm install
+cp .env.example .env
+bash infra/aws/provision.sh
+bash infra/aws/install-virtax.sh
+pnpm setup:primary
+pnpm start          # http://127.0.0.1:4310
+pnpm load --seconds 30
+pnpm deciding-test --runs 5</pre>
+        <p class="caption">Requirements: Node 24, pnpm 11, AWS CLI credentials, an SSH key, and the ability to create EC2/S3/IAM/EIP resources. The controller binds <span class="code">127.0.0.1:4310</span> only and has no authentication; do not expose it. <span class="code">stop.sh</span> / <span class="code">start.sh</span> pause and resume compute.</p>
+      </div>
+    </div>
+  </section>
+
+  <section aria-label="Caveats">
+    <div class="section-head"><h2>Caveats and limits</h2><span class="label">Read before trusting a number</span></div>
+    <ul class="caveats"><li>5 product run(s) on the same primary and dataset under 8-writer load; run 1 is cold and later runs are warm. Headline fields are run 1 (slowest run). Overall PASS requires every run to pass; all runs and failures are listed and nothing is averaged away.</li><li>Ordering: all product forks ran back-to-back under live load first, then the direct SDK control session, then the matched pg_dump -Fc + createdb + pg_restore + row-count baselines back-to-back with load paused. This keeps one run&#39;s baseline restore from dirtying the primary&#39;s memory before the next fork&#39;s point capture; every baseline includes the few hundred transfers added by all product load runs, and each fork is paired by index with its baseline on the same dataset and machine. Each baseline restores into a temporary database on the same Postgres instance and drops it; the fork starts a second machine from a virtax point with memory.</li><li>Worker runs on AWS m8i.xlarge with EC2 nested virtualization; timings are not bare-metal figures and are not a promise for other hardware.</li><li>Fixture data is synthetic. The load generator sets synchronous_commit=off on the fixture primary so transactions reflect row changes rather than WAL fsync latency.</li><li>Direct SDK control (raw virtax SDK, bypassing the controller state, events and witness markers) ran in a dedicated 8-writer load session after the product forks and before the baselines; it is informational, not a gate.</li><li>Before run 1 the script performs one unmeasured point capture and removes it (see warm-up); this resets virtax&#39;s accumulated memory layer so the measured runs exclude the one-time first-capture cost after a restore or host restart. Without that warm-up, a first fork can take 4-5 s and miss the ready/speed gates (observed during T23 recheck; see PRODUCT_REVIEW).</li><li>Baseline dump size: 40.7 MiB.</li><li>Headline statistics above are run 1 (slowest run) of 5; every run is in the table and in evidence.json.</li><li>Recorded snapshot only: this page is static and makes no API calls; there are no live controls. Resource IDs are historical from the recorded run.</li><li>Two cold first-capture attempts during the recheck (run 1 only, capture 4.1–4.5 s) failed the ready/speed gates and are kept in the repository evidence; the final script&#39;s disclosed warm-up capture removes that first-capture cost from measured runs.</li></ul>
+  </section>
+
+  <section aria-label="Repository map">
+    <div class="section-head"><h2>Repository map</h2><span class="label">Source and evidence</span></div>
+    <div class="table-wrap"><table class="data" style="min-width:0">
+      <thead><tr><th>Path</th><th>What it holds</th></tr></thead>
+      <tbody>
+        <tr><td class="mono">server/src/virtax/</td><td>virtax SDK wrapper, primary provisioning, fork/lifecycle/promotion/reconcile state machine</td></tr>
+        <tr><td class="mono">server/src/services/</td><td>SQL facts/checks, load sampling + phase gaps, repeated-run aggregation, evidence validation</td></tr>
+        <tr><td class="mono">server/src/routes/ + app.ts</td><td>Fastify API, zod validation, writer fencing, on-demand DSN endpoint</td></tr>
+        <tr><td class="mono">web/src/</td><td>React 19 workspace and evidence page with live status, Retry focus recovery, pending-release banner and DSN dialog</td></tr>
+        <tr><td class="mono">shared/src/</td><td>shared types, zod schemas, constants and SQL presets</td></tr>
+        <tr><td class="mono">scripts/deciding-test.ts</td><td>5 paired fork/baseline runs, write phases, evidence + EVIDENCE.md generation</td></tr>
+        <tr><td class="mono">scripts/sdk-control.ts</td><td>raw virtax SDK control sequence</td></tr>
+        <tr><td class="mono">fixtures/</td><td>schema (including the fixture-only <span class="code">offshoot_marker</span> witness table), seed and migration presets</td></tr>
+        <tr><td class="mono">infra/aws/</td><td>provision, install, start/stop, IP refresh and teardown scripts</td></tr>
+        <tr><td class="mono">evidence/ · EVIDENCE.md · docs/</td><td>recorded runs, verification notes, security/design reviews, diagrams and screenshots</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+</main>
+
+<footer>
+  <div class="footer-links">
+    <a href="https://github.com/beyond-vibe/offshoot">GitHub repository ↗</a>
+    <a href="https://github.com/beyond-vibe/offshoot/blob/main/README.md">README ↗</a>
+    <a href="https://github.com/beyond-vibe/offshoot/blob/main/EVIDENCE.md">EVIDENCE.md ↗</a>
+    <a href="evidence.json">evidence.json ↗</a>
+    <a href="https://github.com/beyond-vibe/offshoot/blob/main/LICENSE">Apache-2.0 licence ↗</a>
+  </div>
+  <p><strong>Provenance.</strong> Built during the virtax Holiday Hackathon (21 December 2026 – 2 January 2027). This page is generated from <span class="code">evidence/latest.json</span> by <span class="code">scripts/build-showcase.ts</span>; it is a recorded snapshot, not a live application, and has no video embedded. Reused third-party software: virtax 0.1.19 SDK/CLI/cluster, <span class="code">docker.io/library/postgres:17</span>, Fastify 5, React 19, Vite 8, pg, zod, Vitest, Fontsource fonts (Archivo, IBM Plex Sans, IBM Plex Mono), and AWS EC2/S3/IAM. Product code was written by an AI coding agent (opencode) from hackathon planning notes; no AI-generated voices, images, music or video are part of the entry. Evidence measured at code commit <span class="code">bb03fda</span>; page built 2026-12-24 from run <span class="code">2026-12-24t02-13-06z</span>.</p>
+</footer>
+</body>
+</html>

@@ -48,4 +48,4 @@ export const SQL_PRESETS = [
 ] as const;
 
 /** Public repository URL (created by the founder before submission; verified in the access check). */
-export const REPO_URL = "https://github.com/PhiBao/offshoot";
+export const REPO_URL = "https://github.com/beyond-vibe/offshoot";

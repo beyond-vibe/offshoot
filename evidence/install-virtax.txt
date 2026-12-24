@@ -5,7 +5,7 @@ virtax-install dry run succeeded!
   control: 1 node(s)
   worker:  1 node(s)
   ingress: 1 node(s)
-  pool data: store = "s3", bucket offshoot-pool-381492277789-ap-southeast-1, prefix cluster-1/data
+  pool data: store = "s3", bucket offshoot-pool-<aws-account-id>-ap-southeast-1, prefix cluster-1/data
   firewall: ubuntu@18.138.112.184 (ctl-0, ingress-0): not looked at in a dry run; a run warns if one drops the API's callers and the other nodes, what reaches the public ports and hosts, and the other nodes. Should firewalld run there: firewall-cmd --permanent --add-port=7400/tcp --add-port=7480/tcp --add-port=30000-32767/tcp --add-port=30000-32767/udp; firewall-cmd --permanent --zone=trusted --add-source=172.31.41.16/32; firewall-cmd --reload. Should ufw be on: ufw allow 7400/tcp; ufw allow 7480/tcp; ufw allow 30000:32767/tcp; ufw allow 30000:32767/udp; ufw allow from 172.31.41.16/32
   firewall: ubuntu@18.142.22.189 (worker-0): not looked at in a dry run; a run warns if one drops what machines send out and what the other nodes send it. Should firewalld run there: firewall-cmd --permanent --zone=trusted --add-source=172.31.32.11/32; firewall-cmd --permanent --zone=trusted --add-source=172.31.42.204/32; firewall-cmd --permanent --zone=trusted --add-interface=virtax-net-tun; firewall-cmd --permanent --zone=trusted --add-source=10.64.0.0/10; firewall-cmd --reload. Should ufw be on: ufw allow from 172.31.32.11/32; ufw allow from 172.31.42.204/32; ufw route allow in on virtax-net-tun; ufw route allow from 10.64.0.0/10; ufw route allow to 10.64.0.0/10
   forwarding: turned on where it is off on each worker's and ingress node's host (net.ipv4.ip_forward = 1, kept by /etc/sysctl.d/60-virtax-forward.conf); a host that forwards already is left as it is
