@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ChecksResponse, MachineView, StateResponse } from "../../../shared/src/types.ts";
 import type { PageProps } from "../App.tsx";
 import { api, ApiRequestError, checkErrorMessage } from "../api.ts";
@@ -29,6 +29,7 @@ export function WorkspacePage({ state, error, refresh }: PageProps) {
   const [reconciling, setReconciling] = useState(false);
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [dsnDialog, setDsnDialog] = useState<{ dsn: string; label: string } | null>(null);
+  const checksSeq = useRef<Record<string, number>>({});
 
   const showToast = useCallback((message: string, kind: "info" | "fail" = "info") => {
     setToast({ id: Date.now() + Math.random(), message, kind });
@@ -51,12 +52,17 @@ export function WorkspacePage({ state, error, refresh }: PageProps) {
   }, [state, machines, selectedId, pendingId]);
 
   const loadChecks = useCallback(async (id: string) => {
+    // A newer load for the same machine (for example after reset) wins; stale responses are ignored.
+    const seq = (checksSeq.current[id] ?? 0) + 1;
+    checksSeq.current[id] = seq;
     // Keep the previous error (and data) visible while retrying so the Retry button stays mounted and focused.
     setChecks((prev) => ({ ...prev, [id]: { ...prev[id], loading: true } }));
     try {
       const data = await api.checks(id);
+      if (checksSeq.current[id] !== seq) return;
       setChecks((prev) => ({ ...prev, [id]: { loading: false, data } }));
     } catch (e) {
+      if (checksSeq.current[id] !== seq) return;
       setChecks((prev) => ({ ...prev, [id]: { loading: false, data: prev[id]?.data, error: checkErrorMessage(e) } }));
     }
   }, []);

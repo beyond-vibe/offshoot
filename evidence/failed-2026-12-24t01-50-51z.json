@@ -1,0 +1,23 @@
+{
+  "runId": "2026-12-24t01-50-51z",
+  "commit": "bb03fda",
+  "startedAt": "2026-12-24T01:50:51.009Z",
+  "failedAt": "2026-12-24T01:53:36.998Z",
+  "failedRuns": 1,
+  "failures": [
+    {
+      "run": 1,
+      "id": "ready",
+      "label": "Branch ready in under 5 s",
+      "expected": "<= 5000 ms",
+      "actual": "5123 ms"
+    },
+    {
+      "run": 1,
+      "id": "speed",
+      "label": "At least 5× faster than dump/restore",
+      "expected": ">= 5× baseline (16391 ms)",
+      "actual": "3.2×"
+    }
+  ]
+}

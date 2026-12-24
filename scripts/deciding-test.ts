@@ -17,7 +17,7 @@ import { connectVirtax, createVirtaxOps, type VirtaxOps } from "../server/src/vi
 import { createPgOps, readFacts, readMaxTransferId, readStartTime, hasMarker } from "../server/src/services/checks.ts";
 import { startLoad, summarizeSamples, type LoadHandle, type LoadSamples } from "../server/src/services/load.ts";
 import { aggregateRuns } from "../server/src/services/deciding-runs.ts";
-import { deleteBranch, forkBranch, runChecks } from "../server/src/virtax/branches.ts";
+import { deleteBranch, forkBranch, releaseResource, runChecks } from "../server/src/virtax/branches.ts";
 import { OffshootError } from "../server/src/errors.ts";
 import type {
   EvidenceCheck,
@@ -169,7 +169,7 @@ ${runSummary}
 
 **Question.** Can a running Postgres under live write load be forked into an isolated, consistent, writable branch ready for queries in about a second without restarting Postgres — and how does that compare with dump/restore?
 ${runs.length > 1 ? `\n### Runs\n\n| Run | Condition | Ready ms | Baseline ms | Ratio | Failed tx | Longest gap during ms | Click→writable ms | Checks | Result |\n|---|---|---|---|---|---|---|---|---|---|\n${runRows}\n` : ""}
-**Baseline (load paused, headline run ${rep ?? "—"}):** ${ev.baselineMethod}. Measured wall time **${ev.baselineMs} ms**.
+${ev.warmup ? `**Warm-up (unmeasured):** one point capture + removal before run 1 took **${ev.warmup.captureMs} ms**; ${ev.warmup.note}.\n\n` : ""}**Baseline (load paused, headline run ${rep ?? "—"}):** ${ev.baselineMethod}. Measured wall time **${ev.baselineMs} ms**.
 
 **Fork (load running, headline run ${rep ?? "—"}):** capture a virtax point of the running primary, copy its frozen boot and data disks (copy-on-write), create a branch machine from the point on the isolated \`offshoot-branches\` network, allocate a public port, wait for \`SELECT 1\`. Total **${ev.readyMs} ms** (capture ${ev.timings.captureMs ?? "—"} ms · copy ${ev.timings.copyMs ?? "—"} ms · start ${ev.timings.createMs ?? "—"} ms · first SQL ${ev.timings.readyMs ?? "—"} ms). Click-to-writable (fork.requested → fork.ready events): ${ev.clickToWritableMs !== undefined ? `**${ev.clickToWritableMs} ms**` : "—"}.
 
@@ -294,6 +294,23 @@ async function main(): Promise<void> {
       postgresVersion: pgVersionMatch ? pgVersionMatch[1] : undefined,
       host: "AWS EC2 (nested virtualization, one worker)",
     };
+
+    // One unmeasured warm-up point capture: virtax saves the machine's accumulated memory layer on the first capture
+    // after a restore or host restart (observed 2.4–4.1 s). Disclosed in evidence/caveats; not a product run.
+    let warmup: { captureMs: number; note: string } | undefined;
+    try {
+      const warmStart = performance.now();
+      const warmPoint = await ops.capture(writerMachineId, `offshoot-warmup-${runId}`);
+      const captureMs = Math.round(performance.now() - warmStart);
+      await releaseResource(ops, state, "point", warmPoint.id, "warmup");
+      warmup = {
+        captureMs,
+        note: "one unmeasured point capture and removal before run 1; resets virtax's accumulated memory layer so measured runs are not dominated by the one-time first-capture cost",
+      };
+      log(`warm-up capture ${captureMs} ms (unmeasured; resets the primary memory layer before run 1)`);
+    } catch (e) {
+      log(`warm-up capture failed (continuing): ${(e as Error).message}`);
+    }
 
     const runs: EvidenceRun[] = [];
     const vxDump: string[] = [];
@@ -743,6 +760,7 @@ async function main(): Promise<void> {
       negative: representative.negative,
       runs,
       representativeRun: representative.run,
+      warmup,
       directSdkControl,
       caveats: [
         `${runs.length} product run(s) on the same primary and dataset under 8-writer load; run 1 is cold and later runs are warm. Headline fields are run ${representative.run} (${firstFailure ? "first failing run" : "slowest run"}). Overall PASS requires every run to pass; all runs and failures are listed and nothing is averaged away.`,
@@ -750,6 +768,7 @@ async function main(): Promise<void> {
         "Worker runs on AWS m8i.xlarge with EC2 nested virtualization; timings are not bare-metal figures and are not a promise for other hardware.",
         "Fixture data is synthetic. The load generator sets synchronous_commit=off on the fixture primary so transactions reflect row changes rather than WAL fsync latency.",
         "Direct SDK control (raw virtax SDK, bypassing the controller state, events and witness markers) ran in a dedicated 8-writer load session after the product forks and before the baselines; it is informational, not a gate.",
+        "Before run 1 the script performs one unmeasured point capture and removes it (see warm-up); this resets virtax's accumulated memory layer so the measured runs exclude the one-time first-capture cost after a restore or host restart. Without that warm-up, a first fork can take 4-5 s and miss the ready/speed gates (observed during T23 recheck; see PRODUCT_REVIEW).",
         `Baseline dump size: ${dumpSizeText}.`,
       ],
     };

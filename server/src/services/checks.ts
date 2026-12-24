@@ -238,6 +238,8 @@ export interface BuildChecksInput {
   referenceStartedText?: string;
   referenceAvailable?: boolean;
   isWriter: boolean;
+  /** Which boundary the branch's max transfer id is compared with: "parent" (captured from the parent) or "writer" (legacy fallback). */
+  pointInTimeAgainst?: string;
 }
 
 export function buildChecks(input: BuildChecksInput): Check[] {
@@ -294,12 +296,13 @@ export function buildChecks(input: BuildChecksInput): Check[] {
     let pass = false;
     let note = "writer facts unavailable";
     let expected = "writer facts unavailable";
+    const against = input.pointInTimeAgainst ?? "writer";
     if (writer) {
       try {
         const ahead = BigInt(writer.max_transfer_id) - BigInt(target.max_transfer_id);
         pass = ahead >= 0n;
-        expected = `<= writer max ${formatInt(writer.max_transfer_id)}`;
-        note = ahead > 0n ? `writer is ${formatInt(ahead)} transfers ahead (writes after capture are absent)` : "writer has not advanced yet";
+        expected = `<= ${against} max ${formatInt(writer.max_transfer_id)}`;
+        note = ahead > 0n ? `${against} is ${formatInt(ahead)} transfers ahead (writes after capture are absent)` : `${against} has not advanced yet`;
       } catch {
         pass = false;
         note = "could not compare transfer boundaries";

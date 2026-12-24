@@ -377,6 +377,15 @@ export async function forkBranch(deps: ForkDeps, options: ForkOptions = {}): Pro
     if (after.epoch !== before.epoch) {
       throw new OffshootError("parent-restarted-during-capture", `parent Postgres restarted during capture (${before.started} -> ${after.started})`, 409);
     }
+    // Point-in-time boundary: the parent's highest transfer id just after capture (>= the snapshot's max).
+    // Storing it makes the check correct for a child of an edited branch, not only for a child of the writer.
+    let parentMaxTransferId: string | null = null;
+    try {
+      parentMaxTransferId = await readMaxTransferId(deps.sql, parent.port);
+    } catch {
+      parentMaxTransferId = null;
+    }
+    state.updateMachine(id, { parentMaxTransferId });
     return await materializeFromPoint(deps, id, point, timings, started);
   } catch (e) {
     const err = asOffshootError(e);
@@ -916,9 +925,13 @@ export async function runChecks(deps: ForkDeps, id: string): Promise<ChecksRespo
   const facts = await readFacts(sql, targetPort);
 
   let writerFacts: { max_transfer_id: string } | null = null;
+  const capturedParentMax = !isWriter ? target.parentMaxTransferId : null;
   const writerRowForChecks = state.getMachine(writerIdOf(state) ?? "");
   const writerPortForChecks = Number.isFinite(canonicalWriterPort) && canonicalWriterPort > 0 ? canonicalWriterPort : writerRowForChecks?.port;
-  if (!isWriter && writerRowForChecks && writerRowForChecks.status === "running" && writerPortForChecks && writerRowForChecks.id !== target.id) {
+  if (!isWriter && capturedParentMax) {
+    writerFacts = { max_transfer_id: capturedParentMax };
+  } else if (!isWriter && writerRowForChecks && writerRowForChecks.status === "running" && writerPortForChecks && writerRowForChecks.id !== target.id) {
+    // Legacy branches (no captured parent boundary): fall back to the current writer boundary.
     try {
       writerFacts = { max_transfer_id: await readMaxTransferId(sql, writerPortForChecks) };
     } catch {
@@ -936,6 +949,7 @@ export async function runChecks(deps: ForkDeps, id: string): Promise<ChecksRespo
     referenceStartedText,
     referenceAvailable: isWriter ? true : !!target.parentPgStartedAt,
     isWriter,
+    pointInTimeAgainst: capturedParentMax ? "parent" : "writer",
   });
 
   // Fixture divergence witness checks: pre-capture marker present, post-capture marker absent, unique branch token only here.

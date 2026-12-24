@@ -231,6 +231,8 @@ describe("reconcile and checks", () => {
     };
     const { state, deps: baseDeps } = await primed();
     const b = await forkBranch(baseDeps, { id: "b-dddd" });
+    // legacy branch without a captured parent boundary: falls back to the writer's boundary
+    state.updateMachine(b.id, { parentMaxTransferId: null });
     portFacts.set(b.port!, facts({ max_transfer_id: "10", transfers: "10", events: "10", started: "2026-12-24T00:00:00Z" }));
     portFacts.set(state.getMachine("primary")!.port!, facts({ max_transfer_id: "25" }));
     const res = await runChecks({ ...baseDeps, sql }, "b-dddd");
@@ -240,6 +242,44 @@ describe("reconcile and checks", () => {
     expect(byId["no-restart"]?.pass).toBe(true);
     expect(byId["point-in-time"]?.pass).toBe(true);
     expect(byId["point-in-time"]?.note).toContain("15 transfers ahead");
+  });
+
+  it("compares a child of an edited branch with its parent's captured boundary, not the writer's", async () => {
+    const factsByPort = new Map<number, DbFacts>();
+    const maxByPort = new Map<number, string>();
+    const { state, deps: base } = await primed();
+    const core = base.sql;
+    const sql: SqlOps = {
+      waitReady: core.waitReady,
+      run: core.run,
+      query: async <T extends Record<string, unknown>>(port: number, q: string, params?: unknown[], timeoutMs?: number): Promise<T[]> => {
+        if (q.startsWith("SELECT COALESCE(MAX(id), 0)::text AS max_transfer_id FROM transfers")) {
+          return [{ max_transfer_id: maxByPort.get(port) ?? "10" }] as unknown as T[];
+        }
+        if (q.includes("orphan_events")) return [factsByPort.get(port)!] as unknown as T[];
+        return core.query<T>(port, q, params, timeoutMs);
+      },
+    };
+    const deps = { ...base, sql };
+    // P forked from primary (max 10)
+    const p = await forkBranch(deps, { id: "b-ed01" });
+    expect(state.getMachine("b-ed01")?.parentMaxTransferId).toBe("10");
+    // P is edited: it now has transfers up to 30 while the writer is still at 10
+    factsByPort.set(p.port!, facts({ max_transfer_id: "30", transfers: "30", events: "30" }));
+    maxByPort.set(p.port!, "30");
+    maxByPort.set(state.getMachine("primary")!.port!, "10");
+    const child = await forkBranch(deps, { id: "b-ed01c", parentId: "b-ed01" });
+    expect(state.getMachine("b-ed01c")?.parentMaxTransferId).toBe("30");
+    factsByPort.set(child.port!, facts({ max_transfer_id: "30", transfers: "30", events: "30" }));
+    const res = await runChecks(deps, "b-ed01c");
+    const pit = res.checks.find((c) => c.id === "point-in-time");
+    expect(pit?.pass).toBe(true);
+    expect(pit?.expected).toContain("parent max 30");
+    expect(pit?.note).toContain("parent has not advanced yet");
+    // a legacy row without the captured boundary still compares with the writer and fails when ahead
+    state.updateMachine("b-ed01c", { parentMaxTransferId: null });
+    const legacy = await runChecks(deps, "b-ed01c");
+    expect(legacy.checks.find((c) => c.id === "point-in-time")?.pass).toBe(false);
   });
 
   it("fails the no-restart check when the branch start differs from its parent capture reference", async () => {

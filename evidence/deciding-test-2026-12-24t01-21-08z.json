@@ -1,0 +1,1487 @@
+{
+  "runId": "2026-12-24t01-21-08z",
+  "startedAt": "2026-12-24T01:21:08.519Z",
+  "finishedAt": "2026-12-24T01:24:06.391Z",
+  "commit": "bb03fda",
+  "pass": true,
+  "continuity": {
+    "parentStartBefore": "2026-12-23T23:29:01Z",
+    "parentStartAfter": "2026-12-23T23:29:01Z",
+    "branchStart": "2026-12-23T23:29:01Z",
+    "method": "pg_postmaster_start_time() on the parent immediately before and after capture, and on the branch once it accepts SQL.",
+    "passed": true
+  },
+  "fixture": {
+    "dbSizeBytes": 519714483,
+    "accounts": 20000,
+    "transfers": 1441739,
+    "events": 1441739
+  },
+  "environment": {
+    "region": "ap-southeast-1",
+    "workerInstanceType": "m8i.xlarge",
+    "controlInstanceType": "m7i.large",
+    "kernel": "7.0.0-1021-aws",
+    "virtaxBuild": "f4b34be023851dd2",
+    "postgresVersion": "17.12",
+    "host": "AWS EC2 (nested virtualization, one worker)"
+  },
+  "timings": {
+    "captureMs": 1198,
+    "copyMs": 109,
+    "createMs": 325,
+    "readyMs": 382,
+    "totalMs": 2399
+  },
+  "baselineMs": 19275,
+  "baselineMethod": "pg_dump -Fc + createdb + pg_restore + row-count check, inside the writer machine with write load paused; temporary database dropped",
+  "speedRatio": 8,
+  "readyMs": 2399,
+  "clickToWritableMs": 2413,
+  "failedTx": 0,
+  "postmasterStart": "2026-12-23T23:29:01Z",
+  "load": {
+    "concurrency": 8,
+    "committed": 262,
+    "failed": 0,
+    "rolledBack": 0,
+    "p50Ms": 211.8,
+    "p95Ms": 291.4,
+    "maxGapMs": 323,
+    "failures": [],
+    "phases": {
+      "before": {
+        "fromMs": 1798075270323,
+        "toMs": 1798075273626,
+        "committed": 108,
+        "failed": 0,
+        "p50Ms": 211.7,
+        "p95Ms": 289.5,
+        "maxGapMs": 216,
+        "failures": []
+      },
+      "during": {
+        "fromMs": 1798075273626,
+        "toMs": 1798075275752,
+        "committed": 68,
+        "failed": 0,
+        "p50Ms": 214.9,
+        "p95Ms": 472.8,
+        "maxGapMs": 323,
+        "failures": []
+      },
+      "after": {
+        "fromMs": 1798075275752,
+        "toMs": 1798075277964,
+        "committed": 86,
+        "failed": 0,
+        "p50Ms": 211,
+        "p95Ms": 224,
+        "maxGapMs": 48,
+        "failures": []
+      }
+    },
+    "warmupSeconds": 3,
+    "seconds": 7.6
+  },
+  "checks": [
+    {
+      "id": "ledger-total",
+      "label": "Ledger total holds",
+      "expected": "2,000,000,000",
+      "actual": "2,000,000,000",
+      "pass": true,
+      "note": "SUM(accounts.balance) equals the seeded ledger total"
+    },
+    {
+      "id": "paired-rows",
+      "label": "Transfers and events paired 1:1",
+      "expected": "0 unmatched, 0 duplicates, equal counts",
+      "actual": "0 unmatched transfers · 0 orphan events · 0 duplicate pairs",
+      "pass": true,
+      "note": "1,441,851 transfers, 1,441,851 events"
+    },
+    {
+      "id": "no-restart",
+      "label": "Postgres never restarted",
+      "expected": "2026-12-23T23:29:01Z",
+      "actual": "2026-12-23T23:29:01Z",
+      "pass": true,
+      "note": "pg_postmaster_start_time() equals the parent's start immediately before capture"
+    },
+    {
+      "id": "point-in-time",
+      "label": "Branch is point-in-time",
+      "expected": "<= writer max 1,442,012",
+      "actual": "branch max 1,441,862",
+      "pass": true,
+      "note": "writer is 150 transfers ahead (writes after capture are absent)"
+    },
+    {
+      "id": "witness-pre",
+      "label": "Pre-capture marker present on branch",
+      "expected": "018ac11a… present",
+      "actual": "present",
+      "pass": true,
+      "note": "committed on the parent before the point was captured"
+    },
+    {
+      "id": "witness-post",
+      "label": "Post-capture marker absent from branch",
+      "expected": "d80ed06e… absent",
+      "actual": "absent",
+      "pass": true,
+      "note": "committed on the parent after capture while load continued"
+    },
+    {
+      "id": "branch-token",
+      "label": "Branch token stays on the branch",
+      "expected": "on branch; absent on parent and siblings",
+      "actual": "branch has token · parent absent · siblings 0 present / 0 checked",
+      "pass": true,
+      "note": "token a0e0f800… unique per fork; reset issues a new token"
+    },
+    {
+      "id": "continuity",
+      "label": "Parent and branch Postgres start times are identical",
+      "expected": "2026-12-23T23:29:01Z before + after capture",
+      "actual": "before 2026-12-23T23:29:01Z · after 2026-12-23T23:29:01Z · branch 2026-12-23T23:29:01Z",
+      "pass": true,
+      "note": "measured against the parent's real start time at capture, not the provisioning-time value"
+    },
+    {
+      "id": "ready",
+      "label": "Branch ready in under 5 s",
+      "expected": "<= 5000 ms",
+      "actual": "2399 ms",
+      "pass": true,
+      "note": "fork request handling to first successful SELECT 1 on the branch"
+    },
+    {
+      "id": "primary-failures",
+      "label": "Writer had 0 failed transactions during capture + fork",
+      "expected": "0 failed",
+      "actual": "0 failed",
+      "pass": true,
+      "note": "154 transactions committed during the window (capture → ready + 2 s)"
+    },
+    {
+      "id": "negative",
+      "label": "Writes after capture are absent from the branch",
+      "expected": "branch max < writer max (writer 1442012)",
+      "actual": "branch max 1441862",
+      "pass": true,
+      "note": "point-in-time snapshot plus fixture witness markers, not a replica"
+    },
+    {
+      "id": "speed",
+      "label": "At least 5× faster than dump/restore",
+      "expected": ">= 5× baseline (19275 ms)",
+      "actual": "8×",
+      "pass": true
+    }
+  ],
+  "resources": [
+    {
+      "kind": "machine",
+      "id": "mch_180f074ea7c4e99c7a51",
+      "name": "offshoot-b-4a0d",
+      "phase": "running (branch)"
+    },
+    {
+      "kind": "point",
+      "id": "pnt_81e9fb3aed4b5648b674",
+      "name": "offshoot-b-4a0d-from-1",
+      "phase": "ready"
+    },
+    {
+      "kind": "disk",
+      "id": "dsk_b00b67f2f7302f5840eb",
+      "name": "branch boot (COW copy)"
+    },
+    {
+      "kind": "disk",
+      "id": "dsk_b35af1660e46a94fb5e3",
+      "name": "branch data (COW copy)"
+    },
+    {
+      "kind": "port",
+      "id": "prt_d1a3f21480e52389bbad",
+      "name": "172.31.41.227:30932",
+      "phase": "branch public port"
+    },
+    {
+      "kind": "network",
+      "id": "net_ebb0d1e15d61a381f7fa",
+      "name": "offshoot-branches"
+    },
+    {
+      "kind": "machine",
+      "id": "mch_10f5befb05f26af3b5e4",
+      "name": "offshoot-primary",
+      "phase": "running (writer)"
+    },
+    {
+      "kind": "port",
+      "id": "prt_bef634a4462ecb133595",
+      "name": "writer entry port :30843",
+      "phase": "stable writer port"
+    },
+    {
+      "kind": "port",
+      "id": "prt_0cf0abc7b8752577d62f",
+      "name": "writer own port :32579"
+    }
+  ],
+  "negative": {
+    "branchMaxTransferId": 1441862,
+    "primaryMaxTransferIdAfter": 1442012,
+    "preMarkerOnBranch": true,
+    "postMarkerOnBranch": false,
+    "branchTokenOnWriter": false,
+    "branchTokenOnSiblings": false,
+    "passed": true
+  },
+  "runs": [
+    {
+      "run": 1,
+      "condition": "cold",
+      "pass": true,
+      "timings": {
+        "captureMs": 1198,
+        "copyMs": 109,
+        "createMs": 325,
+        "readyMs": 382,
+        "totalMs": 2399
+      },
+      "readyMs": 2399,
+      "clickToWritableMs": 2413,
+      "requestedToCaptureMs": 288,
+      "captureToReadyMs": 2125,
+      "baselineMs": 19275,
+      "speedRatio": 8,
+      "failedTx": 0,
+      "postmasterStart": "2026-12-23T23:29:01Z",
+      "continuity": {
+        "parentStartBefore": "2026-12-23T23:29:01Z",
+        "parentStartAfter": "2026-12-23T23:29:01Z",
+        "branchStart": "2026-12-23T23:29:01Z",
+        "method": "pg_postmaster_start_time() on the parent immediately before and after capture, and on the branch once it accepts SQL.",
+        "passed": true
+      },
+      "load": {
+        "concurrency": 8,
+        "committed": 262,
+        "failed": 0,
+        "rolledBack": 0,
+        "p50Ms": 211.8,
+        "p95Ms": 291.4,
+        "maxGapMs": 323,
+        "failures": [],
+        "phases": {
+          "before": {
+            "fromMs": 1798075270323,
+            "toMs": 1798075273626,
+            "committed": 108,
+            "failed": 0,
+            "p50Ms": 211.7,
+            "p95Ms": 289.5,
+            "maxGapMs": 216,
+            "failures": []
+          },
+          "during": {
+            "fromMs": 1798075273626,
+            "toMs": 1798075275752,
+            "committed": 68,
+            "failed": 0,
+            "p50Ms": 214.9,
+            "p95Ms": 472.8,
+            "maxGapMs": 323,
+            "failures": []
+          },
+          "after": {
+            "fromMs": 1798075275752,
+            "toMs": 1798075277964,
+            "committed": 86,
+            "failed": 0,
+            "p50Ms": 211,
+            "p95Ms": 224,
+            "maxGapMs": 48,
+            "failures": []
+          }
+        },
+        "warmupSeconds": 3,
+        "seconds": 7.6
+      },
+      "negative": {
+        "branchMaxTransferId": 1441862,
+        "primaryMaxTransferIdAfter": 1442012,
+        "preMarkerOnBranch": true,
+        "postMarkerOnBranch": false,
+        "branchTokenOnWriter": false,
+        "branchTokenOnSiblings": false,
+        "passed": true
+      },
+      "checks": [
+        {
+          "id": "ledger-total",
+          "label": "Ledger total holds",
+          "expected": "2,000,000,000",
+          "actual": "2,000,000,000",
+          "pass": true,
+          "note": "SUM(accounts.balance) equals the seeded ledger total"
+        },
+        {
+          "id": "paired-rows",
+          "label": "Transfers and events paired 1:1",
+          "expected": "0 unmatched, 0 duplicates, equal counts",
+          "actual": "0 unmatched transfers · 0 orphan events · 0 duplicate pairs",
+          "pass": true,
+          "note": "1,441,851 transfers, 1,441,851 events"
+        },
+        {
+          "id": "no-restart",
+          "label": "Postgres never restarted",
+          "expected": "2026-12-23T23:29:01Z",
+          "actual": "2026-12-23T23:29:01Z",
+          "pass": true,
+          "note": "pg_postmaster_start_time() equals the parent's start immediately before capture"
+        },
+        {
+          "id": "point-in-time",
+          "label": "Branch is point-in-time",
+          "expected": "<= writer max 1,442,012",
+          "actual": "branch max 1,441,862",
+          "pass": true,
+          "note": "writer is 150 transfers ahead (writes after capture are absent)"
+        },
+        {
+          "id": "witness-pre",
+          "label": "Pre-capture marker present on branch",
+          "expected": "018ac11a… present",
+          "actual": "present",
+          "pass": true,
+          "note": "committed on the parent before the point was captured"
+        },
+        {
+          "id": "witness-post",
+          "label": "Post-capture marker absent from branch",
+          "expected": "d80ed06e… absent",
+          "actual": "absent",
+          "pass": true,
+          "note": "committed on the parent after capture while load continued"
+        },
+        {
+          "id": "branch-token",
+          "label": "Branch token stays on the branch",
+          "expected": "on branch; absent on parent and siblings",
+          "actual": "branch has token · parent absent · siblings 0 present / 0 checked",
+          "pass": true,
+          "note": "token a0e0f800… unique per fork; reset issues a new token"
+        },
+        {
+          "id": "continuity",
+          "label": "Parent and branch Postgres start times are identical",
+          "expected": "2026-12-23T23:29:01Z before + after capture",
+          "actual": "before 2026-12-23T23:29:01Z · after 2026-12-23T23:29:01Z · branch 2026-12-23T23:29:01Z",
+          "pass": true,
+          "note": "measured against the parent's real start time at capture, not the provisioning-time value"
+        },
+        {
+          "id": "ready",
+          "label": "Branch ready in under 5 s",
+          "expected": "<= 5000 ms",
+          "actual": "2399 ms",
+          "pass": true,
+          "note": "fork request handling to first successful SELECT 1 on the branch"
+        },
+        {
+          "id": "primary-failures",
+          "label": "Writer had 0 failed transactions during capture + fork",
+          "expected": "0 failed",
+          "actual": "0 failed",
+          "pass": true,
+          "note": "154 transactions committed during the window (capture → ready + 2 s)"
+        },
+        {
+          "id": "negative",
+          "label": "Writes after capture are absent from the branch",
+          "expected": "branch max < writer max (writer 1442012)",
+          "actual": "branch max 1441862",
+          "pass": true,
+          "note": "point-in-time snapshot plus fixture witness markers, not a replica"
+        },
+        {
+          "id": "speed",
+          "label": "At least 5× faster than dump/restore",
+          "expected": ">= 5× baseline (19275 ms)",
+          "actual": "8×",
+          "pass": true
+        }
+      ],
+      "resources": [
+        {
+          "kind": "machine",
+          "id": "mch_180f074ea7c4e99c7a51",
+          "name": "offshoot-b-4a0d",
+          "phase": "running (branch)"
+        },
+        {
+          "kind": "point",
+          "id": "pnt_81e9fb3aed4b5648b674",
+          "name": "offshoot-b-4a0d-from-1",
+          "phase": "ready"
+        },
+        {
+          "kind": "disk",
+          "id": "dsk_b00b67f2f7302f5840eb",
+          "name": "branch boot (COW copy)"
+        },
+        {
+          "kind": "disk",
+          "id": "dsk_b35af1660e46a94fb5e3",
+          "name": "branch data (COW copy)"
+        },
+        {
+          "kind": "port",
+          "id": "prt_d1a3f21480e52389bbad",
+          "name": "172.31.41.227:30932",
+          "phase": "branch public port"
+        },
+        {
+          "kind": "network",
+          "id": "net_ebb0d1e15d61a381f7fa",
+          "name": "offshoot-branches"
+        },
+        {
+          "kind": "machine",
+          "id": "mch_10f5befb05f26af3b5e4",
+          "name": "offshoot-primary",
+          "phase": "running (writer)"
+        },
+        {
+          "kind": "port",
+          "id": "prt_bef634a4462ecb133595",
+          "name": "writer entry port :30843",
+          "phase": "stable writer port"
+        },
+        {
+          "kind": "port",
+          "id": "prt_0cf0abc7b8752577d62f",
+          "name": "writer own port :32579"
+        }
+      ],
+      "captureStartAt": "2026-12-24T01:21:13.626Z",
+      "readyAt": "2026-12-24T01:21:15.751Z"
+    },
+    {
+      "run": 2,
+      "condition": "warm",
+      "pass": true,
+      "timings": {
+        "captureMs": 1032,
+        "copyMs": 101,
+        "createMs": 295,
+        "readyMs": 394,
+        "totalMs": 2022
+      },
+      "readyMs": 2022,
+      "clickToWritableMs": 2038,
+      "requestedToCaptureMs": 102,
+      "captureToReadyMs": 1936,
+      "baselineMs": 13159,
+      "speedRatio": 6.5,
+      "failedTx": 0,
+      "postmasterStart": "2026-12-23T23:29:01Z",
+      "continuity": {
+        "parentStartBefore": "2026-12-23T23:29:01Z",
+        "parentStartAfter": "2026-12-23T23:29:01Z",
+        "branchStart": "2026-12-23T23:29:01Z",
+        "method": "pg_postmaster_start_time() on the parent immediately before and after capture, and on the branch once it accepts SQL.",
+        "passed": true
+      },
+      "load": {
+        "concurrency": 8,
+        "committed": 256,
+        "failed": 0,
+        "rolledBack": 0,
+        "p50Ms": 211.8,
+        "p95Ms": 240.7,
+        "maxGapMs": 291,
+        "failures": [],
+        "phases": {
+          "before": {
+            "fromMs": 1798075285294,
+            "toMs": 1798075288408,
+            "committed": 104,
+            "failed": 0,
+            "p50Ms": 212.4,
+            "p95Ms": 219,
+            "maxGapMs": 213,
+            "failures": []
+          },
+          "during": {
+            "fromMs": 1798075288408,
+            "toMs": 1798075290345,
+            "committed": 70,
+            "failed": 0,
+            "p50Ms": 213.3,
+            "p95Ms": 298,
+            "maxGapMs": 229,
+            "failures": []
+          },
+          "after": {
+            "fromMs": 1798075290345,
+            "toMs": 1798075292459,
+            "committed": 82,
+            "failed": 0,
+            "p50Ms": 209.8,
+            "p95Ms": 240.7,
+            "maxGapMs": 128,
+            "failures": []
+          }
+        },
+        "warmupSeconds": 3,
+        "seconds": 7.2
+      },
+      "negative": {
+        "branchMaxTransferId": 1442116,
+        "primaryMaxTransferIdAfter": 1442268,
+        "preMarkerOnBranch": true,
+        "postMarkerOnBranch": false,
+        "branchTokenOnWriter": false,
+        "branchTokenOnSiblings": false,
+        "passed": true
+      },
+      "checks": [
+        {
+          "id": "ledger-total",
+          "label": "Ledger total holds",
+          "expected": "2,000,000,000",
+          "actual": "2,000,000,000",
+          "pass": true,
+          "note": "SUM(accounts.balance) equals the seeded ledger total"
+        },
+        {
+          "id": "paired-rows",
+          "label": "Transfers and events paired 1:1",
+          "expected": "0 unmatched, 0 duplicates, equal counts",
+          "actual": "0 unmatched transfers · 0 orphan events · 0 duplicate pairs",
+          "pass": true,
+          "note": "1,442,105 transfers, 1,442,105 events"
+        },
+        {
+          "id": "no-restart",
+          "label": "Postgres never restarted",
+          "expected": "2026-12-23T23:29:01Z",
+          "actual": "2026-12-23T23:29:01Z",
+          "pass": true,
+          "note": "pg_postmaster_start_time() equals the parent's start immediately before capture"
+        },
+        {
+          "id": "point-in-time",
+          "label": "Branch is point-in-time",
+          "expected": "<= writer max 1,442,268",
+          "actual": "branch max 1,442,116",
+          "pass": true,
+          "note": "writer is 152 transfers ahead (writes after capture are absent)"
+        },
+        {
+          "id": "witness-pre",
+          "label": "Pre-capture marker present on branch",
+          "expected": "fa6e0a7c… present",
+          "actual": "present",
+          "pass": true,
+          "note": "committed on the parent before the point was captured"
+        },
+        {
+          "id": "witness-post",
+          "label": "Post-capture marker absent from branch",
+          "expected": "3e721bd9… absent",
+          "actual": "absent",
+          "pass": true,
+          "note": "committed on the parent after capture while load continued"
+        },
+        {
+          "id": "branch-token",
+          "label": "Branch token stays on the branch",
+          "expected": "on branch; absent on parent and siblings",
+          "actual": "branch has token · parent absent · siblings 0 present / 0 checked",
+          "pass": true,
+          "note": "token 72216f20… unique per fork; reset issues a new token"
+        },
+        {
+          "id": "continuity",
+          "label": "Parent and branch Postgres start times are identical",
+          "expected": "2026-12-23T23:29:01Z before + after capture",
+          "actual": "before 2026-12-23T23:29:01Z · after 2026-12-23T23:29:01Z · branch 2026-12-23T23:29:01Z",
+          "pass": true,
+          "note": "measured against the parent's real start time at capture, not the provisioning-time value"
+        },
+        {
+          "id": "ready",
+          "label": "Branch ready in under 5 s",
+          "expected": "<= 5000 ms",
+          "actual": "2022 ms",
+          "pass": true,
+          "note": "fork request handling to first successful SELECT 1 on the branch"
+        },
+        {
+          "id": "primary-failures",
+          "label": "Writer had 0 failed transactions during capture + fork",
+          "expected": "0 failed",
+          "actual": "0 failed",
+          "pass": true,
+          "note": "152 transactions committed during the window (capture → ready + 2 s)"
+        },
+        {
+          "id": "negative",
+          "label": "Writes after capture are absent from the branch",
+          "expected": "branch max < writer max (writer 1442268)",
+          "actual": "branch max 1442116",
+          "pass": true,
+          "note": "point-in-time snapshot plus fixture witness markers, not a replica"
+        },
+        {
+          "id": "speed",
+          "label": "At least 5× faster than dump/restore",
+          "expected": ">= 5× baseline (13159 ms)",
+          "actual": "6.5×",
+          "pass": true
+        }
+      ],
+      "resources": [
+        {
+          "kind": "machine",
+          "id": "mch_9a6a3f11fceb481b490a",
+          "name": "offshoot-b-4d8a",
+          "phase": "running (branch)"
+        },
+        {
+          "kind": "point",
+          "id": "pnt_2e5a21af9c6374e795e3",
+          "name": "offshoot-b-4d8a-from-1",
+          "phase": "ready"
+        },
+        {
+          "kind": "disk",
+          "id": "dsk_aeb6472f39d3072fecbd",
+          "name": "branch boot (COW copy)"
+        },
+        {
+          "kind": "disk",
+          "id": "dsk_407fde42a380ae6eace1",
+          "name": "branch data (COW copy)"
+        },
+        {
+          "kind": "port",
+          "id": "prt_618bd54e8b24159f04ab",
+          "name": "172.31.41.227:32046",
+          "phase": "branch public port"
+        },
+        {
+          "kind": "network",
+          "id": "net_ebb0d1e15d61a381f7fa",
+          "name": "offshoot-branches"
+        },
+        {
+          "kind": "machine",
+          "id": "mch_10f5befb05f26af3b5e4",
+          "name": "offshoot-primary",
+          "phase": "running (writer)"
+        },
+        {
+          "kind": "port",
+          "id": "prt_bef634a4462ecb133595",
+          "name": "writer entry port :30843",
+          "phase": "stable writer port"
+        },
+        {
+          "kind": "port",
+          "id": "prt_0cf0abc7b8752577d62f",
+          "name": "writer own port :32579"
+        }
+      ],
+      "captureStartAt": "2026-12-24T01:21:28.408Z",
+      "readyAt": "2026-12-24T01:21:30.344Z"
+    },
+    {
+      "run": 3,
+      "condition": "warm",
+      "pass": true,
+      "timings": {
+        "captureMs": 620,
+        "copyMs": 109,
+        "createMs": 302,
+        "readyMs": 388,
+        "totalMs": 1617
+      },
+      "readyMs": 1617,
+      "clickToWritableMs": 1630,
+      "requestedToCaptureMs": 98,
+      "captureToReadyMs": 1532,
+      "baselineMs": 20096,
+      "speedRatio": 12.4,
+      "failedTx": 0,
+      "postmasterStart": "2026-12-23T23:29:01Z",
+      "continuity": {
+        "parentStartBefore": "2026-12-23T23:29:01Z",
+        "parentStartAfter": "2026-12-23T23:29:01Z",
+        "branchStart": "2026-12-23T23:29:01Z",
+        "method": "pg_postmaster_start_time() on the parent immediately before and after capture, and on the branch once it accepts SQL.",
+        "passed": true
+      },
+      "load": {
+        "concurrency": 8,
+        "committed": 248,
+        "failed": 0,
+        "rolledBack": 0,
+        "p50Ms": 208.7,
+        "p95Ms": 238.7,
+        "maxGapMs": 206,
+        "failures": [],
+        "phases": {
+          "before": {
+            "fromMs": 1798075300026,
+            "toMs": 1798075303136,
+            "committed": 105,
+            "failed": 0,
+            "p50Ms": 207.4,
+            "p95Ms": 212.2,
+            "maxGapMs": 181,
+            "failures": []
+          },
+          "during": {
+            "fromMs": 1798075303136,
+            "toMs": 1798075304669,
+            "committed": 55,
+            "failed": 0,
+            "p50Ms": 215.9,
+            "p95Ms": 299.9,
+            "maxGapMs": 206,
+            "failures": []
+          },
+          "after": {
+            "fromMs": 1798075304669,
+            "toMs": 1798075306868,
+            "committed": 88,
+            "failed": 0,
+            "p50Ms": 209.6,
+            "p95Ms": 230.4,
+            "maxGapMs": 128,
+            "failures": []
+          }
+        },
+        "warmupSeconds": 3,
+        "seconds": 6.8
+      },
+      "negative": {
+        "branchMaxTransferId": 1442380,
+        "primaryMaxTransferIdAfter": 1442516,
+        "preMarkerOnBranch": true,
+        "postMarkerOnBranch": false,
+        "branchTokenOnWriter": false,
+        "branchTokenOnSiblings": false,
+        "passed": true
+      },
+      "checks": [
+        {
+          "id": "ledger-total",
+          "label": "Ledger total holds",
+          "expected": "2,000,000,000",
+          "actual": "2,000,000,000",
+          "pass": true,
+          "note": "SUM(accounts.balance) equals the seeded ledger total"
+        },
+        {
+          "id": "paired-rows",
+          "label": "Transfers and events paired 1:1",
+          "expected": "0 unmatched, 0 duplicates, equal counts",
+          "actual": "0 unmatched transfers · 0 orphan events · 0 duplicate pairs",
+          "pass": true,
+          "note": "1,442,369 transfers, 1,442,369 events"
+        },
+        {
+          "id": "no-restart",
+          "label": "Postgres never restarted",
+          "expected": "2026-12-23T23:29:01Z",
+          "actual": "2026-12-23T23:29:01Z",
+          "pass": true,
+          "note": "pg_postmaster_start_time() equals the parent's start immediately before capture"
+        },
+        {
+          "id": "point-in-time",
+          "label": "Branch is point-in-time",
+          "expected": "<= writer max 1,442,516",
+          "actual": "branch max 1,442,380",
+          "pass": true,
+          "note": "writer is 136 transfers ahead (writes after capture are absent)"
+        },
+        {
+          "id": "witness-pre",
+          "label": "Pre-capture marker present on branch",
+          "expected": "d7d63436… present",
+          "actual": "present",
+          "pass": true,
+          "note": "committed on the parent before the point was captured"
+        },
+        {
+          "id": "witness-post",
+          "label": "Post-capture marker absent from branch",
+          "expected": "1348b641… absent",
+          "actual": "absent",
+          "pass": true,
+          "note": "committed on the parent after capture while load continued"
+        },
+        {
+          "id": "branch-token",
+          "label": "Branch token stays on the branch",
+          "expected": "on branch; absent on parent and siblings",
+          "actual": "branch has token · parent absent · siblings 0 present / 0 checked",
+          "pass": true,
+          "note": "token 6d55f67a… unique per fork; reset issues a new token"
+        },
+        {
+          "id": "continuity",
+          "label": "Parent and branch Postgres start times are identical",
+          "expected": "2026-12-23T23:29:01Z before + after capture",
+          "actual": "before 2026-12-23T23:29:01Z · after 2026-12-23T23:29:01Z · branch 2026-12-23T23:29:01Z",
+          "pass": true,
+          "note": "measured against the parent's real start time at capture, not the provisioning-time value"
+        },
+        {
+          "id": "ready",
+          "label": "Branch ready in under 5 s",
+          "expected": "<= 5000 ms",
+          "actual": "1617 ms",
+          "pass": true,
+          "note": "fork request handling to first successful SELECT 1 on the branch"
+        },
+        {
+          "id": "primary-failures",
+          "label": "Writer had 0 failed transactions during capture + fork",
+          "expected": "0 failed",
+          "actual": "0 failed",
+          "pass": true,
+          "note": "143 transactions committed during the window (capture → ready + 2 s)"
+        },
+        {
+          "id": "negative",
+          "label": "Writes after capture are absent from the branch",
+          "expected": "branch max < writer max (writer 1442516)",
+          "actual": "branch max 1442380",
+          "pass": true,
+          "note": "point-in-time snapshot plus fixture witness markers, not a replica"
+        },
+        {
+          "id": "speed",
+          "label": "At least 5× faster than dump/restore",
+          "expected": ">= 5× baseline (20096 ms)",
+          "actual": "12.4×",
+          "pass": true
+        }
+      ],
+      "resources": [
+        {
+          "kind": "machine",
+          "id": "mch_2993f160e677cb249c65",
+          "name": "offshoot-b-dd70",
+          "phase": "running (branch)"
+        },
+        {
+          "kind": "point",
+          "id": "pnt_c529ffa9252dc897d586",
+          "name": "offshoot-b-dd70-from-1",
+          "phase": "ready"
+        },
+        {
+          "kind": "disk",
+          "id": "dsk_28739da263c852e0e10c",
+          "name": "branch boot (COW copy)"
+        },
+        {
+          "kind": "disk",
+          "id": "dsk_8f15aaebc01eaa9a20b2",
+          "name": "branch data (COW copy)"
+        },
+        {
+          "kind": "port",
+          "id": "prt_d22dbc43e0afe741c58c",
+          "name": "172.31.41.227:30930",
+          "phase": "branch public port"
+        },
+        {
+          "kind": "network",
+          "id": "net_ebb0d1e15d61a381f7fa",
+          "name": "offshoot-branches"
+        },
+        {
+          "kind": "machine",
+          "id": "mch_10f5befb05f26af3b5e4",
+          "name": "offshoot-primary",
+          "phase": "running (writer)"
+        },
+        {
+          "kind": "port",
+          "id": "prt_bef634a4462ecb133595",
+          "name": "writer entry port :30843",
+          "phase": "stable writer port"
+        },
+        {
+          "kind": "port",
+          "id": "prt_0cf0abc7b8752577d62f",
+          "name": "writer own port :32579"
+        }
+      ],
+      "captureStartAt": "2026-12-24T01:21:43.136Z",
+      "readyAt": "2026-12-24T01:21:44.668Z"
+    },
+    {
+      "run": 4,
+      "condition": "warm",
+      "pass": true,
+      "timings": {
+        "captureMs": 662,
+        "copyMs": 103,
+        "createMs": 352,
+        "readyMs": 374,
+        "totalMs": 1692
+      },
+      "readyMs": 1692,
+      "clickToWritableMs": 1709,
+      "requestedToCaptureMs": 110,
+      "captureToReadyMs": 1599,
+      "baselineMs": 17946,
+      "speedRatio": 10.6,
+      "failedTx": 0,
+      "postmasterStart": "2026-12-23T23:29:01Z",
+      "continuity": {
+        "parentStartBefore": "2026-12-23T23:29:01Z",
+        "parentStartAfter": "2026-12-23T23:29:01Z",
+        "branchStart": "2026-12-23T23:29:01Z",
+        "method": "pg_postmaster_start_time() on the parent immediately before and after capture, and on the branch once it accepts SQL.",
+        "passed": true
+      },
+      "load": {
+        "concurrency": 8,
+        "committed": 238,
+        "failed": 0,
+        "rolledBack": 0,
+        "p50Ms": 210.7,
+        "p95Ms": 249.2,
+        "maxGapMs": 332,
+        "failures": [],
+        "phases": {
+          "before": {
+            "fromMs": 1798075313904,
+            "toMs": 1798075317030,
+            "committed": 104,
+            "failed": 0,
+            "p50Ms": 210.6,
+            "p95Ms": 228.7,
+            "maxGapMs": 227,
+            "failures": []
+          },
+          "during": {
+            "fromMs": 1798075317030,
+            "toMs": 1798075318630,
+            "committed": 56,
+            "failed": 0,
+            "p50Ms": 214.1,
+            "p95Ms": 337.6,
+            "maxGapMs": 242,
+            "failures": []
+          },
+          "after": {
+            "fromMs": 1798075318630,
+            "toMs": 1798075320888,
+            "committed": 78,
+            "failed": 0,
+            "p50Ms": 209.9,
+            "p95Ms": 234.1,
+            "maxGapMs": 209,
+            "failures": []
+          }
+        },
+        "warmupSeconds": 3,
+        "seconds": 7
+      },
+      "negative": {
+        "branchMaxTransferId": 1442620,
+        "primaryMaxTransferIdAfter": 1442754,
+        "preMarkerOnBranch": true,
+        "postMarkerOnBranch": false,
+        "branchTokenOnWriter": false,
+        "branchTokenOnSiblings": false,
+        "passed": true
+      },
+      "checks": [
+        {
+          "id": "ledger-total",
+          "label": "Ledger total holds",
+          "expected": "2,000,000,000",
+          "actual": "2,000,000,000",
+          "pass": true,
+          "note": "SUM(accounts.balance) equals the seeded ledger total"
+        },
+        {
+          "id": "paired-rows",
+          "label": "Transfers and events paired 1:1",
+          "expected": "0 unmatched, 0 duplicates, equal counts",
+          "actual": "0 unmatched transfers · 0 orphan events · 0 duplicate pairs",
+          "pass": true,
+          "note": "1,442,609 transfers, 1,442,609 events"
+        },
+        {
+          "id": "no-restart",
+          "label": "Postgres never restarted",
+          "expected": "2026-12-23T23:29:01Z",
+          "actual": "2026-12-23T23:29:01Z",
+          "pass": true,
+          "note": "pg_postmaster_start_time() equals the parent's start immediately before capture"
+        },
+        {
+          "id": "point-in-time",
+          "label": "Branch is point-in-time",
+          "expected": "<= writer max 1,442,754",
+          "actual": "branch max 1,442,620",
+          "pass": true,
+          "note": "writer is 134 transfers ahead (writes after capture are absent)"
+        },
+        {
+          "id": "witness-pre",
+          "label": "Pre-capture marker present on branch",
+          "expected": "90f465dc… present",
+          "actual": "present",
+          "pass": true,
+          "note": "committed on the parent before the point was captured"
+        },
+        {
+          "id": "witness-post",
+          "label": "Post-capture marker absent from branch",
+          "expected": "0f38ebc7… absent",
+          "actual": "absent",
+          "pass": true,
+          "note": "committed on the parent after capture while load continued"
+        },
+        {
+          "id": "branch-token",
+          "label": "Branch token stays on the branch",
+          "expected": "on branch; absent on parent and siblings",
+          "actual": "branch has token · parent absent · siblings 0 present / 0 checked",
+          "pass": true,
+          "note": "token d3fce57f… unique per fork; reset issues a new token"
+        },
+        {
+          "id": "continuity",
+          "label": "Parent and branch Postgres start times are identical",
+          "expected": "2026-12-23T23:29:01Z before + after capture",
+          "actual": "before 2026-12-23T23:29:01Z · after 2026-12-23T23:29:01Z · branch 2026-12-23T23:29:01Z",
+          "pass": true,
+          "note": "measured against the parent's real start time at capture, not the provisioning-time value"
+        },
+        {
+          "id": "ready",
+          "label": "Branch ready in under 5 s",
+          "expected": "<= 5000 ms",
+          "actual": "1692 ms",
+          "pass": true,
+          "note": "fork request handling to first successful SELECT 1 on the branch"
+        },
+        {
+          "id": "primary-failures",
+          "label": "Writer had 0 failed transactions during capture + fork",
+          "expected": "0 failed",
+          "actual": "0 failed",
+          "pass": true,
+          "note": "134 transactions committed during the window (capture → ready + 2 s)"
+        },
+        {
+          "id": "negative",
+          "label": "Writes after capture are absent from the branch",
+          "expected": "branch max < writer max (writer 1442754)",
+          "actual": "branch max 1442620",
+          "pass": true,
+          "note": "point-in-time snapshot plus fixture witness markers, not a replica"
+        },
+        {
+          "id": "speed",
+          "label": "At least 5× faster than dump/restore",
+          "expected": ">= 5× baseline (17946 ms)",
+          "actual": "10.6×",
+          "pass": true
+        }
+      ],
+      "resources": [
+        {
+          "kind": "machine",
+          "id": "mch_9c3cb647ca971e44b7e2",
+          "name": "offshoot-b-cc75",
+          "phase": "running (branch)"
+        },
+        {
+          "kind": "point",
+          "id": "pnt_0648baa04685785c9b58",
+          "name": "offshoot-b-cc75-from-1",
+          "phase": "ready"
+        },
+        {
+          "kind": "disk",
+          "id": "dsk_42945c0b72dfb8315b22",
+          "name": "branch boot (COW copy)"
+        },
+        {
+          "kind": "disk",
+          "id": "dsk_440d018de32fca4ab59f",
+          "name": "branch data (COW copy)"
+        },
+        {
+          "kind": "port",
+          "id": "prt_134d34daccc14be47f19",
+          "name": "172.31.41.227:31865",
+          "phase": "branch public port"
+        },
+        {
+          "kind": "network",
+          "id": "net_ebb0d1e15d61a381f7fa",
+          "name": "offshoot-branches"
+        },
+        {
+          "kind": "machine",
+          "id": "mch_10f5befb05f26af3b5e4",
+          "name": "offshoot-primary",
+          "phase": "running (writer)"
+        },
+        {
+          "kind": "port",
+          "id": "prt_bef634a4462ecb133595",
+          "name": "writer entry port :30843",
+          "phase": "stable writer port"
+        },
+        {
+          "kind": "port",
+          "id": "prt_0cf0abc7b8752577d62f",
+          "name": "writer own port :32579"
+        }
+      ],
+      "captureStartAt": "2026-12-24T01:21:57.030Z",
+      "readyAt": "2026-12-24T01:21:58.629Z"
+    },
+    {
+      "run": 5,
+      "condition": "warm",
+      "pass": true,
+      "timings": {
+        "captureMs": 467,
+        "copyMs": 111,
+        "createMs": 326,
+        "readyMs": 389,
+        "totalMs": 1506
+      },
+      "readyMs": 1506,
+      "clickToWritableMs": 1527,
+      "requestedToCaptureMs": 105,
+      "captureToReadyMs": 1422,
+      "baselineMs": 16317,
+      "speedRatio": 10.8,
+      "failedTx": 0,
+      "postmasterStart": "2026-12-23T23:29:01Z",
+      "continuity": {
+        "parentStartBefore": "2026-12-23T23:29:01Z",
+        "parentStartAfter": "2026-12-23T23:29:01Z",
+        "branchStart": "2026-12-23T23:29:01Z",
+        "method": "pg_postmaster_start_time() on the parent immediately before and after capture, and on the branch once it accepts SQL.",
+        "passed": true
+      },
+      "load": {
+        "concurrency": 8,
+        "committed": 233,
+        "failed": 0,
+        "rolledBack": 0,
+        "p50Ms": 213.6,
+        "p95Ms": 264.8,
+        "maxGapMs": 268,
+        "failures": [],
+        "phases": {
+          "before": {
+            "fromMs": 1798075328013,
+            "toMs": 1798075331130,
+            "committed": 104,
+            "failed": 0,
+            "p50Ms": 212.5,
+            "p95Ms": 245.4,
+            "maxGapMs": 243,
+            "failures": []
+          },
+          "during": {
+            "fromMs": 1798075331130,
+            "toMs": 1798075332553,
+            "committed": 48,
+            "failed": 0,
+            "p50Ms": 218.7,
+            "p95Ms": 314.9,
+            "maxGapMs": 182,
+            "failures": []
+          },
+          "after": {
+            "fromMs": 1798075332553,
+            "toMs": 1798075334740,
+            "committed": 81,
+            "failed": 0,
+            "p50Ms": 213.5,
+            "p95Ms": 216.2,
+            "maxGapMs": 130,
+            "failures": []
+          }
+        },
+        "warmupSeconds": 3,
+        "seconds": 6.7
+      },
+      "negative": {
+        "branchMaxTransferId": 1442858,
+        "primaryMaxTransferIdAfter": 1442987,
+        "preMarkerOnBranch": true,
+        "postMarkerOnBranch": false,
+        "branchTokenOnWriter": false,
+        "branchTokenOnSiblings": false,
+        "passed": true
+      },
+      "checks": [
+        {
+          "id": "ledger-total",
+          "label": "Ledger total holds",
+          "expected": "2,000,000,000",
+          "actual": "2,000,000,000",
+          "pass": true,
+          "note": "SUM(accounts.balance) equals the seeded ledger total"
+        },
+        {
+          "id": "paired-rows",
+          "label": "Transfers and events paired 1:1",
+          "expected": "0 unmatched, 0 duplicates, equal counts",
+          "actual": "0 unmatched transfers · 0 orphan events · 0 duplicate pairs",
+          "pass": true,
+          "note": "1,442,847 transfers, 1,442,847 events"
+        },
+        {
+          "id": "no-restart",
+          "label": "Postgres never restarted",
+          "expected": "2026-12-23T23:29:01Z",
+          "actual": "2026-12-23T23:29:01Z",
+          "pass": true,
+          "note": "pg_postmaster_start_time() equals the parent's start immediately before capture"
+        },
+        {
+          "id": "point-in-time",
+          "label": "Branch is point-in-time",
+          "expected": "<= writer max 1,442,987",
+          "actual": "branch max 1,442,858",
+          "pass": true,
+          "note": "writer is 129 transfers ahead (writes after capture are absent)"
+        },
+        {
+          "id": "witness-pre",
+          "label": "Pre-capture marker present on branch",
+          "expected": "95c0a329… present",
+          "actual": "present",
+          "pass": true,
+          "note": "committed on the parent before the point was captured"
+        },
+        {
+          "id": "witness-post",
+          "label": "Post-capture marker absent from branch",
+          "expected": "6527265a… absent",
+          "actual": "absent",
+          "pass": true,
+          "note": "committed on the parent after capture while load continued"
+        },
+        {
+          "id": "branch-token",
+          "label": "Branch token stays on the branch",
+          "expected": "on branch; absent on parent and siblings",
+          "actual": "branch has token · parent absent · siblings 0 present / 0 checked",
+          "pass": true,
+          "note": "token 1ac411d7… unique per fork; reset issues a new token"
+        },
+        {
+          "id": "continuity",
+          "label": "Parent and branch Postgres start times are identical",
+          "expected": "2026-12-23T23:29:01Z before + after capture",
+          "actual": "before 2026-12-23T23:29:01Z · after 2026-12-23T23:29:01Z · branch 2026-12-23T23:29:01Z",
+          "pass": true,
+          "note": "measured against the parent's real start time at capture, not the provisioning-time value"
+        },
+        {
+          "id": "ready",
+          "label": "Branch ready in under 5 s",
+          "expected": "<= 5000 ms",
+          "actual": "1506 ms",
+          "pass": true,
+          "note": "fork request handling to first successful SELECT 1 on the branch"
+        },
+        {
+          "id": "primary-failures",
+          "label": "Writer had 0 failed transactions during capture + fork",
+          "expected": "0 failed",
+          "actual": "0 failed",
+          "pass": true,
+          "note": "129 transactions committed during the window (capture → ready + 2 s)"
+        },
+        {
+          "id": "negative",
+          "label": "Writes after capture are absent from the branch",
+          "expected": "branch max < writer max (writer 1442987)",
+          "actual": "branch max 1442858",
+          "pass": true,
+          "note": "point-in-time snapshot plus fixture witness markers, not a replica"
+        },
+        {
+          "id": "speed",
+          "label": "At least 5× faster than dump/restore",
+          "expected": ">= 5× baseline (16317 ms)",
+          "actual": "10.8×",
+          "pass": true
+        }
+      ],
+      "resources": [
+        {
+          "kind": "machine",
+          "id": "mch_f1287f97418fd9b7814a",
+          "name": "offshoot-b-269c",
+          "phase": "running (branch)"
+        },
+        {
+          "kind": "point",
+          "id": "pnt_85dc7153df0ad3917960",
+          "name": "offshoot-b-269c-from-1",
+          "phase": "ready"
+        },
+        {
+          "kind": "disk",
+          "id": "dsk_733252e08d3d349a0234",
+          "name": "branch boot (COW copy)"
+        },
+        {
+          "kind": "disk",
+          "id": "dsk_853b06ba7c34f7f06ad4",
+          "name": "branch data (COW copy)"
+        },
+        {
+          "kind": "port",
+          "id": "prt_ff58df6c3dfe30cceef4",
+          "name": "172.31.41.227:31253",
+          "phase": "branch public port"
+        },
+        {
+          "kind": "network",
+          "id": "net_ebb0d1e15d61a381f7fa",
+          "name": "offshoot-branches"
+        },
+        {
+          "kind": "machine",
+          "id": "mch_10f5befb05f26af3b5e4",
+          "name": "offshoot-primary",
+          "phase": "running (writer)"
+        },
+        {
+          "kind": "port",
+          "id": "prt_bef634a4462ecb133595",
+          "name": "writer entry port :30843",
+          "phase": "stable writer port"
+        },
+        {
+          "kind": "port",
+          "id": "prt_0cf0abc7b8752577d62f",
+          "name": "writer own port :32579"
+        }
+      ],
+      "captureStartAt": "2026-12-24T01:22:11.130Z",
+      "readyAt": "2026-12-24T01:22:12.552Z"
+    }
+  ],
+  "representativeRun": 1,
+  "directSdkControl": {
+    "method": "Raw virtax SDK (connect): machine.capture(wait) -> two disk.copy(wait) -> image.point + machine.create -> port.allocate -> machine.until(running) -> pg SELECT 1; cleanup; bypasses controller state, events and witness markers; same primary, worker and port range as the product.",
+    "caveat": "Platform-only control, not a product run and not a gate. Control forks ran back-to-back in a dedicated 8-writer load session after the product forks and before the baselines, so they share the same warm point-capture state with no restore between runs. It separates virtax platform speed from the Offshoot controller layer; this is not a claim that the product is faster.",
+    "runs": [
+      {
+        "run": 1,
+        "ok": true,
+        "totalMs": 1225,
+        "phases": {
+          "captureMs": 465,
+          "copyMs": 99,
+          "createMs": 297,
+          "readyMs": 364
+        }
+      },
+      {
+        "run": 2,
+        "ok": true,
+        "totalMs": 1304,
+        "phases": {
+          "captureMs": 558,
+          "copyMs": 105,
+          "createMs": 271,
+          "readyMs": 370
+        }
+      },
+      {
+        "run": 3,
+        "ok": true,
+        "totalMs": 5151,
+        "phases": {
+          "captureMs": 4412,
+          "copyMs": 98,
+          "createMs": 280,
+          "readyMs": 359
+        }
+      },
+      {
+        "run": 4,
+        "ok": true,
+        "totalMs": 1164,
+        "phases": {
+          "captureMs": 416,
+          "copyMs": 95,
+          "createMs": 287,
+          "readyMs": 366
+        }
+      },
+      {
+        "run": 5,
+        "ok": true,
+        "totalMs": 1295,
+        "phases": {
+          "captureMs": 537,
+          "copyMs": 101,
+          "createMs": 289,
+          "readyMs": 369
+        }
+      }
+    ],
+    "minMs": 1164,
+    "medianMs": 1295,
+    "maxMs": 5151,
+    "failedRuns": 0,
+    "load": {
+      "concurrency": 8,
+      "committed": 609,
+      "failed": 0,
+      "rolledBack": 0,
+      "p50Ms": 211.2,
+      "p95Ms": 246.1,
+      "maxGapMs": 258,
+      "warmupSeconds": 3,
+      "seconds": 16.7
+    }
+  },
+  "caveats": [
+    "5 product run(s) on the same primary and dataset under 8-writer load; run 1 is cold and later runs are warm. Headline fields are run 1 (slowest run). Overall PASS requires every run to pass; all runs and failures are listed and nothing is averaged away.",
+    "Ordering: all product forks ran back-to-back under live load first, then the direct SDK control session, then the matched pg_dump -Fc + createdb + pg_restore + row-count baselines back-to-back with load paused. This keeps one run's baseline restore from dirtying the primary's memory before the next fork's point capture; every baseline includes the few hundred transfers added by all product load runs, and each fork is paired by index with its baseline on the same dataset and machine. Each baseline restores into a temporary database on the same Postgres instance and drops it; the fork starts a second machine from a virtax point with memory.",
+    "Worker runs on AWS m8i.xlarge with EC2 nested virtualization; timings are not bare-metal figures and are not a promise for other hardware.",
+    "Fixture data is synthetic. The load generator sets synchronous_commit=off on the fixture primary so transactions reflect row changes rather than WAL fsync latency.",
+    "Direct SDK control (raw virtax SDK, bypassing the controller state, events and witness markers) ran in a dedicated 8-writer load session after the product forks and before the baselines; it is informational, not a gate.",
+    "Baseline dump size: 41.6 MiB."
+  ]
+}

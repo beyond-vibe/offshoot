@@ -235,6 +235,7 @@ export function FactsList({ ev }: { ev: EvidenceFile }) {
     ["Dataset", `${fmtBytes(ev.fixture.dbSizeBytes)} · ${fmtNum(ev.fixture.accounts)} accounts · ${fmtNum(ev.fixture.transfers)} transfers · ${fmtNum(ev.fixture.events)} events`],
     ["Load", `${ev.load.concurrency} writers · ${fmtNum(ev.load.committed)} committed · ${fmtNum(ev.load.failed)} failed · p50 ${ev.load.p50Ms ?? "—"} ms · p95 ${ev.load.p95Ms ?? "—"} ms`],
     ["Fork steps", `capture ${ev.timings.captureMs} ms · copy ${ev.timings.copyMs} ms · start ${ev.timings.createMs} ms · first SQL ${ev.timings.readyMs} ms${ev.clickToWritableMs !== undefined ? ` · click→writable ${ev.clickToWritableMs} ms` : ""}`],
+    ...(ev.warmup ? [["Warm-up (unmeasured)", `point capture + removal before run 1 took ${ev.warmup.captureMs} ms · ${ev.warmup.note}`] as [string, string]] : []),
     ...(ev.load.phases
       ? [
           [

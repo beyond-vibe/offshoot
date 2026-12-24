@@ -314,5 +314,7 @@ export interface EvidenceFile {
   runs?: EvidenceRun[];
   /** 1-based index of the run whose results are the headline fields above (first failing run, else slowest run). */
   representativeRun?: number;
+  /** One unmeasured point capture before run 1 that resets virtax's accumulated memory layer (disclosed). */
+  warmup?: { captureMs: number; note: string };
   directSdkControl?: EvidenceDirectControl;
 }

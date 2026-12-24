@@ -27,12 +27,13 @@ export interface MachineRecord {
   parentPgStartedText: string | null;
   parentPgStartedAfter: string | null;
   parentPgStartedAfterText: string | null;
+  parentMaxTransferId: string | null;
   witnessPreToken: string | null;
   witnessPostToken: string | null;
   witnessBranchToken: string | null;
 }
 
-export type NewMachine = Omit<MachineRecord, "label" | "parentId" | "originPointId" | "machineId" | "bootDiskId" | "dataDiskId" | "networkId" | "portId" | "port" | "address" | "status" | "isWriter" | "timings" | "error" | "readyAt" | "hibernatedAt" | "promotedAt" | "parentPgStartedAt" | "parentPgStartedText" | "parentPgStartedAfter" | "parentPgStartedAfterText" | "witnessPreToken" | "witnessPostToken" | "witnessBranchToken"> & {
+export type NewMachine = Omit<MachineRecord, "label" | "parentId" | "originPointId" | "machineId" | "bootDiskId" | "dataDiskId" | "networkId" | "portId" | "port" | "address" | "status" | "isWriter" | "timings" | "error" | "readyAt" | "hibernatedAt" | "promotedAt" | "parentPgStartedAt" | "parentPgStartedText" | "parentPgStartedAfter" | "parentPgStartedAfterText" | "parentMaxTransferId" | "witnessPreToken" | "witnessPostToken" | "witnessBranchToken"> & {
   label?: string | null;
   parentId?: string | null;
   originPointId?: string | null;
@@ -54,6 +55,7 @@ export type NewMachine = Omit<MachineRecord, "label" | "parentId" | "originPoint
   parentPgStartedText?: string | null;
   parentPgStartedAfter?: string | null;
   parentPgStartedAfterText?: string | null;
+  parentMaxTransferId?: string | null;
   witnessPreToken?: string | null;
   witnessPostToken?: string | null;
   witnessBranchToken?: string | null;
@@ -117,6 +119,7 @@ const COLUMNS: Record<keyof MachineRecord, string> = {
   parentPgStartedText: "parent_pg_started_text",
   parentPgStartedAfter: "parent_pg_started_after",
   parentPgStartedAfterText: "parent_pg_started_after_text",
+  parentMaxTransferId: "parent_max_transfer_id",
   witnessPreToken: "witness_pre_token",
   witnessPostToken: "witness_post_token",
   witnessBranchToken: "witness_branch_token",
@@ -159,6 +162,7 @@ function toRecord(row: Row): MachineRecord {
     parentPgStartedText: row.parent_pg_started_text === null || row.parent_pg_started_text === undefined ? null : String(row.parent_pg_started_text),
     parentPgStartedAfter: row.parent_pg_started_after === null || row.parent_pg_started_after === undefined ? null : String(row.parent_pg_started_after),
     parentPgStartedAfterText: row.parent_pg_started_after_text === null || row.parent_pg_started_after_text === undefined ? null : String(row.parent_pg_started_after_text),
+    parentMaxTransferId: row.parent_max_transfer_id === null || row.parent_max_transfer_id === undefined ? null : String(row.parent_max_transfer_id),
     witnessPreToken: row.witness_pre_token === null || row.witness_pre_token === undefined ? null : String(row.witness_pre_token),
     witnessPostToken: row.witness_post_token === null || row.witness_post_token === undefined ? null : String(row.witness_post_token),
     witnessBranchToken: row.witness_branch_token === null || row.witness_branch_token === undefined ? null : String(row.witness_branch_token),
@@ -221,6 +225,7 @@ export class State {
       parentPgStartedText: input.parentPgStartedText ?? null,
       parentPgStartedAfter: input.parentPgStartedAfter ?? null,
       parentPgStartedAfterText: input.parentPgStartedAfterText ?? null,
+      parentMaxTransferId: input.parentMaxTransferId ?? null,
       witnessPreToken: input.witnessPreToken ?? null,
       witnessPostToken: input.witnessPostToken ?? null,
       witnessBranchToken: input.witnessBranchToken ?? null,
