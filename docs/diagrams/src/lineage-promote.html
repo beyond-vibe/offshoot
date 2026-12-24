@@ -15,7 +15,7 @@
 <body>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 720" width="1200" height="720" role="img" aria-labelledby="lineage-promote-title lineage-promote-desc">
   <title id="lineage-promote-title">One writer port, many branches</title>
-  <desc id="lineage-promote-desc">Before promotion the stable writer port routes to primary and the branch b-60de has its own port. After promotion the same writer port routes to b-60de, while primary keeps running as a branch on a newly allocated port.</desc>
+  <desc id="lineage-promote-desc">Before promotion the stable writer port routes to primary and the branch b-10a8 has its own port. After promotion the same writer port routes to b-10a8, while primary keeps running as a branch on a newly allocated port.</desc>
   <defs>
     <marker id="lp-arrow-ink" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#141A17"/></marker>
     <marker id="lp-arrow-accent" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#C4402A"/></marker>
@@ -34,38 +34,39 @@
   <!-- primary writer -->
   <rect x="84" y="212" width="236" height="78" rx="4" fill="#F4F0E6" stroke="#141A17" stroke-width="1.4"/>
   <text x="100" y="238" font-family="Archivo, 'IBM Plex Sans', sans-serif" font-size="20" font-weight="700" fill="#141A17">primary</text>
-  <text x="100" y="256" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#354039">running · own port :30897</text>
+  <text x="100" y="256" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#354039">running · own port :32014</text>
   <text x="100" y="274" font-family="'IBM Plex Mono', monospace" font-size="10" fill="#58635C">offshoot-primary network</text>
   <rect x="240" y="224" width="64" height="20" rx="2" fill="#141A17"/>
   <text x="272" y="238" text-anchor="middle" font-family="'IBM Plex Mono', monospace" font-size="9.5" font-weight="600" letter-spacing="1.2" fill="#F4F0E6">WRITER</text>
 
   <!-- branch -->
   <rect x="344" y="308" width="216" height="78" rx="4" fill="#F4F0E6" stroke="#141A17" stroke-width="1"/>
-  <text x="360" y="334" font-family="Archivo, 'IBM Plex Sans', sans-serif" font-size="19" font-weight="700" fill="#141A17">b-60de</text>
-  <text x="360" y="352" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#354039">running · own port :32316</text>
+  <text x="360" y="334" font-family="Archivo, 'IBM Plex Sans', sans-serif" font-size="19" font-weight="700" fill="#141A17">b-10a8</text>
+  <text x="360" y="352" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#354039">running · own port :31338</text>
   <text x="360" y="370" font-family="'IBM Plex Mono', monospace" font-size="10" fill="#58635C">offshoot-branches · from pnt_…</text>
 
   <!-- stable writer port before -->
   <rect x="84" y="316" width="236" height="60" rx="4" fill="#F4F0E6" stroke="#C4402A" stroke-width="1.6"/>
   <text x="100" y="338" font-family="'IBM Plex Mono', monospace" font-size="10" font-weight="500" letter-spacing="1.2" fill="#9E301E">STABLE WRITER PORT</text>
-  <text x="100" y="360" font-family="'IBM Plex Mono', monospace" font-size="13" font-weight="600" fill="#141A17">172.31.41.227:30897</text>
+  <text x="100" y="360" font-family="'IBM Plex Mono', monospace" font-size="13" font-weight="600" fill="#141A17">18.138.112.184:31463</text>
   <line x1="202" y1="316" x2="202" y2="294" stroke="#C4402A" stroke-width="1.6" marker-end="url(#lp-arrow-accent)"/>
   <text x="212" y="302" font-family="'IBM Plex Mono', monospace" font-size="10" fill="#58635C">routes to writer</text>
 
   <!-- branch port note -->
   <rect x="344" y="408" width="216" height="44" rx="4" fill="#F4F0E6" stroke="#C9C2B0" stroke-width="1"/>
   <text x="360" y="427" font-family="'IBM Plex Mono', monospace" font-size="10" fill="#58635C">BRANCH PORT</text>
-  <text x="360" y="443" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#141A17">own port → b-60de</text>
+  <text x="360" y="443" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#141A17">own port → b-10a8</text>
 
   <!-- AFTER panel -->
   <rect x="612" y="140" width="540" height="388" fill="#EAE4D6" stroke="#C9C2B0" stroke-width="1"/>
-  <text x="632" y="168" font-family="'IBM Plex Mono', monospace" font-size="11" font-weight="500" letter-spacing="1.4" fill="#58635C">AFTER promote(b-60de)</text>
-  <text x="632" y="190" font-family="'IBM Plex Sans', sans-serif" font-size="12" fill="#354039">1 · old writer gets a new port, verified first.  2 · writer port moves.  3 · if it fails, point it back.</text>
+  <text x="632" y="168" font-family="'IBM Plex Mono', monospace" font-size="11" font-weight="500" letter-spacing="1.4" fill="#58635C">AFTER promote(b-10a8)</text>
+  <text x="632" y="190" font-family="'IBM Plex Sans', sans-serif" font-size="11.5" fill="#354039">1 · old writer gets a new port, verified by SQL marker.</text>
+  <text x="632" y="203" font-family="'IBM Plex Sans', sans-serif" font-size="11.5" fill="#354039">2 · writer port moves, verified.  3 · failure rolls back; blocked if rollback fails.</text>
 
   <!-- branch now writer -->
   <rect x="880" y="212" width="236" height="78" rx="4" fill="#F4F0E6" stroke="#141A17" stroke-width="1.4"/>
-  <text x="896" y="238" font-family="Archivo, 'IBM Plex Sans', sans-serif" font-size="19" font-weight="700" fill="#141A17">b-60de</text>
-  <text x="896" y="256" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#354039">writer · own port :32316</text>
+  <text x="896" y="238" font-family="Archivo, 'IBM Plex Sans', sans-serif" font-size="19" font-weight="700" fill="#141A17">b-10a8</text>
+  <text x="896" y="256" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#354039">writer · own port :31338</text>
   <text x="896" y="274" font-family="'IBM Plex Mono', monospace" font-size="10" fill="#58635C">offshoot-branches network</text>
   <rect x="1036" y="224" width="64" height="20" rx="2" fill="#141A17"/>
   <text x="1068" y="238" text-anchor="middle" font-family="'IBM Plex Mono', monospace" font-size="9.5" font-weight="600" letter-spacing="1.2" fill="#F4F0E6">WRITER</text>
@@ -73,13 +74,13 @@
   <!-- primary demoted -->
   <rect x="632" y="308" width="236" height="78" rx="4" fill="#F4F0E6" stroke="#141A17" stroke-width="1"/>
   <text x="648" y="334" font-family="Archivo, 'IBM Plex Sans', sans-serif" font-size="19" font-weight="700" fill="#141A17">primary</text>
-  <text x="648" y="352" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#354039">demoted · new port :31204</text>
+  <text x="648" y="352" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#354039">demoted · new port :30138</text>
   <text x="648" y="370" font-family="'IBM Plex Mono', monospace" font-size="10" fill="#58635C">still running; reachable as a branch</text>
 
   <!-- stable writer port after -->
   <rect x="880" y="316" width="236" height="60" rx="4" fill="#F4F0E6" stroke="#C4402A" stroke-width="1.6"/>
   <text x="896" y="338" font-family="'IBM Plex Mono', monospace" font-size="10" font-weight="500" letter-spacing="1.2" fill="#9E301E">STABLE WRITER PORT</text>
-  <text x="896" y="360" font-family="'IBM Plex Mono', monospace" font-size="13" font-weight="600" fill="#141A17">172.31.41.227:30897</text>
+  <text x="896" y="360" font-family="'IBM Plex Mono', monospace" font-size="13" font-weight="600" fill="#141A17">18.138.112.184:31463</text>
   <line x1="998" y1="316" x2="998" y2="294" stroke="#C4402A" stroke-width="1.6" marker-end="url(#lp-arrow-accent)"/>
   <text x="1008" y="302" font-family="'IBM Plex Mono', monospace" font-size="10" fill="#58635C">now routes to writer</text>
 
@@ -91,14 +92,14 @@
   <line x1="48" y1="558" x2="1152" y2="558" stroke="#C9C2B0" stroke-width="1"/>
 
   <text x="48" y="586" font-family="'IBM Plex Mono', monospace" font-size="10" font-weight="500" letter-spacing="1.4" fill="#58635C">RESET</text>
-  <text x="48" y="606" font-family="'IBM Plex Sans', sans-serif" font-size="12" fill="#141A17">Delete the branch machine, disks and port,</text>
-  <text x="48" y="623" font-family="'IBM Plex Sans', sans-serif" font-size="12" fill="#141A17">then fork again from its stored origin</text>
+  <text x="48" y="606" font-family="'IBM Plex Sans', sans-serif" font-size="12" fill="#141A17">Validate origin point, then delete machine, disks</text>
+  <text x="48" y="623" font-family="'IBM Plex Sans', sans-serif" font-size="12" fill="#141A17">and port, and fork again from the stored origin</text>
   <text x="48" y="640" font-family="'IBM Plex Sans', sans-serif" font-size="12" fill="#141A17">point. Data written to the branch is lost.</text>
 
   <text x="432" y="586" font-family="'IBM Plex Mono', monospace" font-size="10" font-weight="500" letter-spacing="1.4" fill="#58635C">DELETE</text>
   <text x="432" y="606" font-family="'IBM Plex Sans', sans-serif" font-size="12" fill="#141A17">Remove machine, disks, port and origin point.</text>
-  <text x="432" y="623" font-family="'IBM Plex Sans', sans-serif" font-size="12" fill="#141A17">Never the writer; never a branch that still</text>
-  <text x="432" y="640" font-family="'IBM Plex Sans', sans-serif" font-size="12" fill="#141A17">has branches forked from it.</text>
+  <text x="432" y="623" font-family="'IBM Plex Sans', sans-serif" font-size="12" fill="#141A17">Failed releases are journaled and retried; never</text>
+  <text x="432" y="640" font-family="'IBM Plex Sans', sans-serif" font-size="12" fill="#141A17">silently dropped. Never the writer or a parent.</text>
 
   <text x="820" y="586" font-family="'IBM Plex Mono', monospace" font-size="10" font-weight="500" letter-spacing="1.4" fill="#58635C">HIBERNATE / WAKE</text>
   <text x="820" y="606" font-family="'IBM Plex Sans', sans-serif" font-size="12" fill="#141A17">Free the worker; keep machine id, port,</text>

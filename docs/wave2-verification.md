@@ -1,5 +1,7 @@
 # Wave 2 verification and freeze (T21)
 
+> Historical snapshot before Wave 3 (T22a–T23). Final verification is in [docs/verification.md](verification.md).
+
 Date: 2026-12-23 (UTC). HEAD before this commit: `e6659a8`. Runtime product revision tested by the release deciding test: `2dc75b2` (T17); commits `b2ad76e`, `9a201e7`, `e6659a8` and this one change only evidence/README/diagrams/review/verification documents, not server or web source.
 
 ## Checks run

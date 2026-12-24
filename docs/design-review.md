@@ -73,3 +73,18 @@ Horizontal overflow (`document.documentElement.scrollWidth` vs `window.innerWidt
 - The toast overlaps transient stage content at the bottom-left on mobile for 4 s; it is dismissible only by timeout (no close button), acceptable for a local tool.
 - No dark theme toggle (the paper/ink direction is the identity; the instrument panel is the dark surface).
 - Screen-reader depth is basic: dialogs and live regions are labelled, but the lineage tree is a flat list of buttons rather than a `role="tree"` widget.
+
+
+## Wave 3 recheck additions (2026-12-24)
+
+Re-tested in Chromium Playwright against the final controller and a fresh AWS cluster at 1440×1000 and 390×844; screenshots in `docs/screenshots/` include the final evidence page with the Runs and Direct SDK control tables.
+
+- **Checks error + keyboard recovery:** aborting only `GET /api/machines/*/checks` leaves the header cluster strip healthy and shows an inline “Could not load checks — controller unreachable. Retry.” block. Focus moves to the inline **Retry** button; pressing Enter retries, restores the checks list, moves focus to the live status line (`role="status"`, `aria-live="polite"`) and announces the new timestamp/pass count. The header never shows the controller-down banner while state polling still works.
+- **Measured labels instead of estimates:** a slow/creating fork shows the elapsed timer counting up from the row's `createdAt` (`0.0 s → 0.5 s` observed) and the rail caption reads “Fork in progress…”, not a fixed estimate. When a branch with timings exists the rail caption reads `last fork <measured> s · measured`; with no measured branch it reads `point + COW · no dump`.
+- **Topology labels:** the writer eyebrow uses the machine's `networkName`; a promoted branch shows `Writer · Postgres 17 · offshoot-branches` and the demoted primary shows `offshoot-primary`. Branch stages show `offshoot-branches · Lineage / …`.
+- **Measured Postgres start vs history:** WriterStage shows the measured start from checks (`pg_postmaster_start_time()`) or `unknown` when checks are unavailable; restart history is a separate line (“restarted since provisioning (was …)”). After a host restart it showed the new measured start `2026-12-24T01:47:41Z` while the branch check passed against the capture reference.
+- **Mobile header:** below 720 px the cluster strip moves to a compact second row instead of being hidden, so cluster health remains visible at 390 px; no horizontal overflow on workspace or evidence pages.
+- **Evidence page:** repeated runs table (condition, ready, baseline, ratio, failed tx, longest gap during, click→writable, checks, result), headline run label, disclosed warm-up fact, load phase fact, Direct SDK control table and caveat; tables scroll inside `.table-wrap` at 390 px.
+- **DSN copy dialogs:** normal copy works for writer (stable port) and branch (own port); forced clipboard denial opens a modal with the full DSN in a readonly, focused, fully selected input with manual-copy guidance, Escape/Close, focus restored to Copy DSN, and no DSN left in the DOM.
+- **Writer blocked / pending releases:** a writer-blocked banner with reason + Reconcile and a pending-release banner with Retry cleanup stay visible until resolved; verified with injected pending row (banner cleared through reconcile) and simulated/real failure tests.
+- **Remaining limits (unchanged design scope):** mobile rail remains a horizontal scroller; dialog and live-region behaviour was verified by keyboard/Chromium, not a screen-reader; paper/ink theme only.
