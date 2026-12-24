@@ -22,6 +22,8 @@ const FACTS: DbFacts = {
   events: "20",
   max_transfer_id: "20",
   orphans: "0",
+  orphan_events: "0",
+  duplicate_event_pairs: "0",
 };
 
 function evidence(runId = "2026-12-24t00-00-00z") {
@@ -46,7 +48,7 @@ function evidence(runId = "2026-12-24t00-00-00z") {
       { id: "no-restart", label: "Postgres never restarted", expected: "2026-12-24T00:00:00Z", actual: "2026-12-24T00:00:00Z", pass: true },
     ],
     resources: [{ kind: "machine", id: "mch_x", name: "offshoot-b-1111", phase: "running" }],
-    negative: { branchMaxTransferId: 100, primaryMaxTransferIdAfter: 140, branchProbeOnPrimary: false, passed: true },
+    negative: { branchMaxTransferId: 100, primaryMaxTransferIdAfter: 140, preMarkerOnBranch: true, postMarkerOnBranch: false, branchTokenOnWriter: false, branchTokenOnSiblings: false, passed: true },
     caveats: ["one run"],
   };
 }

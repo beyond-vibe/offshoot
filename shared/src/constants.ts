@@ -25,14 +25,17 @@ export const CHECKS = {
   noRestart: "no-restart",
   restartHistory: "restart-history",
   pointInTime: "point-in-time",
-  probe: "probe-isolation",
+  witnessPre: "witness-pre",
+  witnessPost: "witness-post",
+  branchToken: "branch-token",
+  divergenceWitness: "divergence-witness",
   primaryFailures: "primary-failures",
 } as const;
 
 export const PRESET_RISKY_MIGRATION =
   "UPDATE events SET payload = payload || '{\"region\":\"us\"}'::jsonb WHERE id % 100 = 0";
 export const PRESET_TRY_WRITE =
-  "INSERT INTO events (transfer_id, payload) VALUES (0, '{\"note\":\"branch write\"}'::jsonb) RETURNING id";
+  'WITH t AS (INSERT INTO transfers (from_id, to_id, amount) VALUES (1, 2, 10) RETURNING id) INSERT INTO events (transfer_id, payload) SELECT id, \'{"note":"branch write"}\'::jsonb FROM t RETURNING id, transfer_id';
 export const PRESET_BRANCH_PROBE = "CREATE TABLE branch_probe (id int PRIMARY KEY, note text)";
 export const PRESET_INVARIANT =
   "SELECT SUM(balance)::bigint AS ledger_total, COUNT(*)::int AS accounts FROM accounts";

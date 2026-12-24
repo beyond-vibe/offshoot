@@ -29,6 +29,8 @@ const facts = (over: Partial<DbFacts> = {}): DbFacts => ({
   events: "20",
   max_transfer_id: "20",
   orphans: "0",
+  orphan_events: "0",
+  duplicate_event_pairs: "0",
   ...over,
 });
 
@@ -221,7 +223,6 @@ describe("reconcile and checks", () => {
     const sql: SqlOps = {
       waitReady: async () => {},
       query: async <T extends Record<string, unknown>>(port: number, q: string): Promise<T[]> => {
-        if (q.includes("branch_probe")) return [{ present: false }] as unknown as T[];
         const f = portFacts.get(port);
         if (!f) throw new Error("no facts for port " + port);
         return [f] as unknown as T[];
@@ -287,7 +288,8 @@ describe("reconcile and checks", () => {
     let n = 0;
     const badSql: SqlOps = {
       waitReady: async () => {},
-      query: async <T extends Record<string, unknown>>(): Promise<T[]> => {
+      query: async <T extends Record<string, unknown>>(_port: number, q: string): Promise<T[]> => {
+        if (q.includes("to_regclass")) return [{ present: false }] as unknown as T[];
         n++;
         const epoch = n <= 1 ? "1700000000" : "1700000001";
         return [{ epoch, started: epoch }] as unknown as T[];
@@ -407,5 +409,189 @@ describe("writer identity, promotion intent and fencing (P0.2)", () => {
     expect(state.getWriter()?.id).toBe("b-7004");
     expect(state.getMachine("primary")?.portId).toBe(fresh.id);
     expect(state.getSetting("promote_intent")).toBeUndefined();
+  });
+});
+
+
+class FakeMarkerDb {
+  tables = new Set<number>();
+  rows = new Map<number, Array<{ token: string; kind: string; markerFor: string | null }>>();
+  inserts: Array<{ port: number; token: string; kind: string; markerFor: string | null }> = [];
+  copyPreFrom: (() => number[]) | null = null;
+
+  add(port: number, ...rows: Array<{ token: string; kind: string; markerFor?: string | null }>): void {
+    const list = this.rows.get(port) ?? [];
+    for (const r of rows) list.push({ token: r.token, kind: r.kind, markerFor: r.markerFor ?? null });
+    this.rows.set(port, list);
+  }
+
+  wrap(base: SqlOps): SqlOps {
+    return {
+      waitReady: base.waitReady,
+      run: base.run,
+      query: async <T extends Record<string, unknown>>(port: number, q: string, params?: unknown[], timeoutMs?: number): Promise<T[]> => {
+        if (q.includes("to_regclass('offshoot_marker')")) return [{ present: this.tables.has(port) }] as unknown as T[];
+        if (q.includes("INSERT INTO offshoot_marker")) {
+          const token = String(params?.[0]);
+          const kind = String(params?.[1]);
+          const markerFor = params?.[2] == null ? null : String(params?.[2]);
+          this.inserts.push({ port, token, kind, markerFor });
+          if (kind === "branch" && this.copyPreFrom) {
+            for (const src of this.copyPreFrom()) {
+              for (const r of this.rows.get(src) ?? []) {
+                if (r.kind === "pre") this.add(port, r);
+              }
+            }
+          }
+          this.add(port, { token, kind, markerFor });
+          return [{ epoch: "1700000000", started: "2026-12-24T00:00:00Z", witness: 1 }] as unknown as T[];
+        }
+        if (q.includes("FROM offshoot_marker WHERE token = $1")) {
+          const token = String(params?.[0]);
+          const found = (this.rows.get(port) ?? []).some((r) => r.token === token);
+          return [{ c: found ? "1" : "0" }] as unknown as T[];
+        }
+        return base.query(port, q, params, timeoutMs);
+      },
+    };
+  }
+}
+
+describe("divergence witness protocol (P1.1)", () => {
+  it("records committed pre/post/branch markers only when the fixture marker table exists", async () => {
+    const { state, deps } = await primed();
+    const parentPort = state.getMachine("primary")!.port!;
+    const db = new FakeMarkerDb();
+    db.tables.add(parentPort);
+    const sql = db.wrap(deps.sql);
+    const b = await forkBranch({ ...deps, sql }, { id: "b-w001" });
+    const row = state.getMachine("b-w001")!;
+    expect(row.witnessPreToken).toMatch(/^[0-9a-f]{16}$/);
+    expect(row.witnessPostToken).toMatch(/^[0-9a-f]{16}$/);
+    expect(row.witnessBranchToken).toMatch(/^[0-9a-f]{16}$/);
+    expect(new Set([row.witnessPreToken, row.witnessPostToken, row.witnessBranchToken]).size).toBe(3);
+    expect(db.inserts.map((i) => i.kind)).toEqual(["pre", "post", "branch"]);
+    expect(db.inserts[0]!.port).toBe(parentPort);
+    expect(db.inserts[1]!.port).toBe(parentPort);
+    expect(db.inserts[2]!.port).toBe(b.port!);
+    expect(db.inserts[0]!.token).toBe(row.witnessPreToken);
+    expect(db.inserts[1]!.token).toBe(row.witnessPostToken);
+    expect(db.inserts[2]!.token).toBe(row.witnessBranchToken);
+    expect(db.inserts[0]!.markerFor).toBe("primary");
+    expect(db.inserts[1]!.markerFor).toBe("primary");
+    expect(db.inserts[2]!.markerFor).toBe("b-w001");
+
+    // without the fixture table no witness is invented
+    const b2 = await forkBranch(deps, { id: "b-w001b" });
+    expect(b2.witnessPreToken).toBeNull();
+    expect(b2.witnessPostToken).toBeNull();
+    expect(b2.witnessBranchToken).toBeNull();
+  });
+
+  it("reports an unproven divergence witness for legacy branches or when the table was absent", async () => {
+    const { deps } = await primed();
+    await forkBranch(deps, { id: "b-w002" });
+    const res = await runChecks(deps, "b-w002");
+    const dw = res.checks.find((c) => c.id === "divergence-witness");
+    expect(dw?.pass).toBe(false);
+    expect(dw?.actual).toContain("unproven — no witness recorded");
+  });
+
+  it("passes pre present, post absent and branch token only on the branch; fails on leaks", async () => {
+    const { state, deps } = await primed();
+    await forkBranch(deps, { id: "b-w003" });
+    await forkBranch(deps, { id: "b-w004" });
+    const pre = "a1".repeat(8);
+    const post = "b2".repeat(8);
+    const tok = "c3".repeat(8);
+    state.updateMachine("b-w003", { witnessPreToken: pre, witnessPostToken: post, witnessBranchToken: tok });
+    const parentPort = state.getMachine("primary")!.port!;
+    const branchPort = state.getMachine("b-w003")!.port!;
+    const siblingPort = state.getMachine("b-w004")!.port!;
+    const db = new FakeMarkerDb();
+    db.add(branchPort, { token: pre, kind: "pre" }, { token: tok, kind: "branch" });
+    db.add(parentPort, { token: pre, kind: "pre" }, { token: post, kind: "post" });
+    db.add(siblingPort, { token: pre, kind: "pre" }, { token: "d4".repeat(8), kind: "branch" });
+    const sql = db.wrap(deps.sql);
+
+    let res = await runChecks({ ...deps, sql }, "b-w003");
+    let byId = Object.fromEntries(res.checks.map((c) => [c.id, c]));
+    expect(byId["witness-pre"]?.pass).toBe(true);
+    expect(byId["witness-post"]?.pass).toBe(true);
+    expect(byId["branch-token"]?.pass).toBe(true);
+    expect(byId["branch-token"]?.actual).toContain("siblings 0 present / 1 checked");
+
+    // branch token appears on the sibling -> fail
+    db.add(siblingPort, { token: tok, kind: "branch" });
+    res = await runChecks({ ...deps, sql }, "b-w003");
+    byId = Object.fromEntries(res.checks.map((c) => [c.id, c]));
+    expect(byId["branch-token"]?.pass).toBe(false);
+    expect(byId["branch-token"]?.actual).toContain("siblings 1 present");
+
+    // post-capture marker appears on the branch -> fail
+    db.add(branchPort, { token: post, kind: "post" });
+    res = await runChecks({ ...deps, sql }, "b-w003");
+    byId = Object.fromEntries(res.checks.map((c) => [c.id, c]));
+    expect(byId["witness-post"]?.pass).toBe(false);
+
+    // branch token leaks to the parent -> fail
+    db.add(parentPort, { token: tok, kind: "branch" });
+    res = await runChecks({ ...deps, sql }, "b-w003");
+    byId = Object.fromEntries(res.checks.map((c) => [c.id, c]));
+    expect(byId["branch-token"]?.pass).toBe(false);
+  });
+
+  it("records a witness for a child forked from an edited branch and verifies it against that parent", async () => {
+    const { state, deps } = await primed();
+    const primaryPort = state.getMachine("primary")!.port!;
+    const db = new FakeMarkerDb();
+    db.tables.add(primaryPort);
+    const sql = db.wrap(deps.sql);
+    const parent = await forkBranch({ ...deps, sql }, { id: "b-w005" });
+    db.tables.add(parent.port!); // the branch copied the schema (and the pre-capture marker)
+    db.copyPreFrom = () => [parent.port!];
+
+    const child = await forkBranch({ ...deps, sql }, { id: "b-w005c", parentId: "b-w005" });
+    expect(child.parentId).toBe("b-w005");
+    expect(child.witnessPreToken).toBeTruthy();
+    expect(child.witnessPostToken).toBeTruthy();
+    expect(child.witnessBranchToken).toBeTruthy();
+    expect(child.witnessBranchToken).not.toBe(parent.witnessBranchToken);
+
+    const res = await runChecks({ ...deps, sql }, "b-w005c");
+    const byId = Object.fromEntries(res.checks.map((c) => [c.id, c]));
+    expect(byId["witness-pre"]?.pass).toBe(true);
+    expect(byId["witness-post"]?.pass).toBe(true);
+    expect(byId["branch-token"]?.pass).toBe(true);
+    expect(byId["branch-token"]?.actual).toContain("parent absent");
+  });
+
+  it("reset keeps inherited pre/post tokens and issues a new branch token", async () => {
+    const { state, deps } = await primed();
+    const primaryPort = state.getMachine("primary")!.port!;
+    const db = new FakeMarkerDb();
+    db.tables.add(primaryPort);
+    const sql = db.wrap(deps.sql);
+    await forkBranch({ ...deps, sql }, { id: "b-w006" });
+    const first = state.getMachine("b-w006")!;
+    const oldToken = first.witnessBranchToken!;
+    db.tables.add(first.port!); // origin point carries the schema and pre-capture marker
+    const reset = await resetBranch({ ...deps, sql }, "b-w006");
+    const row = state.getMachine("b-w006")!;
+    expect(row.witnessPreToken).toBe(first.witnessPreToken);
+    expect(row.witnessPostToken).toBe(first.witnessPostToken);
+    expect(row.witnessBranchToken).toMatch(/^[0-9a-f]{16}$/);
+    expect(row.witnessBranchToken).not.toBe(oldToken);
+    expect(reset.status).toBe("running");
+    // restored origin point disk has the pre marker (not post, not the old branch token)
+    db.add(row.port!, { token: row.witnessPreToken!, kind: "pre" });
+    const res = await runChecks({ ...deps, sql }, "b-w006");
+    const byId = Object.fromEntries(res.checks.map((c) => [c.id, c]));
+    expect(byId["witness-pre"]?.pass).toBe(true);
+    expect(byId["witness-post"]?.pass).toBe(true);
+    expect(byId["branch-token"]?.pass).toBe(true);
+    expect(byId["branch-token"]?.actual).toContain("branch has token");
+    const branchTokenInserts = db.inserts.filter((i) => i.kind === "branch" && i.markerFor === "b-w006");
+    expect(branchTokenInserts.map((i) => i.token)).toEqual([oldToken, row.witnessBranchToken]);
   });
 });

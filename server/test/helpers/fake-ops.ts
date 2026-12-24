@@ -257,6 +257,12 @@ export function fakeSql(overrides: Partial<SqlOps> = {}, ops?: FakeOps): SqlOps 
       return { command: "SELECT", columns: [], rows: [], rowCount: 0 };
     },
     query: async <T extends Record<string, unknown>>(port: number, sql: string, params?: unknown[], timeoutMs?: number): Promise<T[]> => {
+      // Default fake database has no offshoot_marker table (witness tests wrap this with FakeMarkerDb).
+      if (sql.includes("INSERT INTO offshoot_marker")) {
+        const err = new Error('relation "offshoot_marker" does not exist') as Error & { code?: string };
+        err.code = "42P01";
+        throw err;
+      }
       // Machine marker routing shared by promotion tests: keyed by the machine the port currently targets.
       const marker = /^ALTER SYSTEM SET offshoot\.marker = '([0-9a-f]+)'$/.exec(sql);
       if (marker) {
@@ -280,6 +286,8 @@ export function fakeSql(overrides: Partial<SqlOps> = {}, ops?: FakeOps): SqlOps 
           events: "0",
           max_transfer_id: "0",
           orphans: "0",
+          orphan_events: "0",
+          duplicate_event_pairs: "0",
         },
       ] as unknown as T[];
     },

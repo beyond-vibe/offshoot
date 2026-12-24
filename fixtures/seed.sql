@@ -1,5 +1,5 @@
 BEGIN;
-TRUNCATE events, transfers, accounts RESTART IDENTITY;
+TRUNCATE events, transfers, accounts, offshoot_marker RESTART IDENTITY;
 INSERT INTO accounts (id, balance)
 SELECT g, 100000 FROM generate_series(1, 20000) g;
 INSERT INTO transfers (from_id, to_id, amount, created_at)
@@ -19,3 +19,4 @@ COMMIT;
 ANALYZE accounts;
 ANALYZE transfers;
 ANALYZE events;
+ANALYZE offshoot_marker;

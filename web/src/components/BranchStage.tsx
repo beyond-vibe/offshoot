@@ -219,7 +219,7 @@ export function BranchStage(props: {
             loading={checksLoading}
             error={checksError}
             onRun={onRunChecks}
-            note="Checks compare this branch with the writer's ledger invariant, the writer's transfer boundary and the primary's original Postgres start time."
+            note="Checks compare this branch with the writer's invariant and transfer boundary, the parent Postgres start at capture, and fixture pre/post/branch witness markers."
           />
         ) : asleep ? (
           <section className="checks panel" aria-label="Proof">

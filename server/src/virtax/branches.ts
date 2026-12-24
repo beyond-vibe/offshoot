@@ -2,9 +2,20 @@ import { randomBytes } from "node:crypto";
 import type { MachineRecord, State } from "../state.ts";
 import type { Config } from "../config.ts";
 import { OffshootError } from "../errors.ts";
-import { readFacts, readStartTime, readMarker, setMarker, waitMarker, buildChecks, type SqlOps } from "../services/checks.ts";
+import {
+  readFacts,
+  readStartTime,
+  readMarker,
+  setMarker,
+  waitMarker,
+  buildChecks,
+  hasMarkerTable,
+  readStartAndInsertMarker,
+  hasMarker,
+  type SqlOps,
+} from "../services/checks.ts";
 import type { Check, ChecksResponse, Timings } from "../../../shared/src/types.ts";
-import { MAX_BRANCHES, NETWORK_BRANCHES, PGDATA_MOUNT, PG_PORT } from "../../../shared/src/constants.ts";
+import { CHECKS, MAX_BRANCHES, NETWORK_BRANCHES, PGDATA_MOUNT, PG_PORT } from "../../../shared/src/constants.ts";
 import type { VirtaxOps, VxPoint } from "./client.ts";
 import { newBranchId, branchMachineName, branchPointName, primaryMachineName } from "./names.ts";
 
@@ -131,11 +142,18 @@ async function materializeFromPoint(
   // wait for Postgres to accept queries on the branch's own port, then verify continuity against the capture reference
   const readyStart = performance.now();
   await sql.waitReady(port.port, 30_000);
-  const branchStart = await readStartTime(sql, port.port);
   const rowNow = state.getMachine(id);
   const referenceEpoch = rowNow?.parentPgStartedAt ?? null;
   if (!referenceEpoch) {
     throw new OffshootError("continuity-unknown", "no parent capture start reference was recorded for this fork", 409);
+  }
+  const branchToken = rowNow?.witnessPreToken && rowNow?.witnessPostToken ? randomBytes(8).toString("hex") : null;
+  let branchStart: { epoch: string; started: string; witness?: boolean };
+  if (branchToken) {
+    // Read the branch start time and insert its unique marker in one statement.
+    branchStart = await readStartAndInsertMarker(sql, port.port, branchToken, "branch", id);
+  } else {
+    branchStart = await readStartTime(sql, port.port);
   }
   if (branchStart.epoch !== referenceEpoch) {
     throw new OffshootError(
@@ -143,6 +161,9 @@ async function materializeFromPoint(
       `branch Postgres started at ${branchStart.started}, but the parent at capture started at ${rowNow?.parentPgStartedText ?? referenceEpoch}`,
       500,
     );
+  }
+  if (branchToken && branchStart.witness) {
+    state.updateMachine(id, { witnessBranchToken: branchToken });
   }
   timings.readyMs = elapsed(readyStart);
   timings.totalMs = elapsed(started);
@@ -197,8 +218,28 @@ export async function forkBranch(deps: ForkDeps, options: ForkOptions = {}): Pro
   try {
     // Continuity reference: the parent's real Postgres start immediately before capture, verified again after capture.
     if (!parent.port) throw new OffshootError("parent-no-port", `${parent.name} has no port to read its Postgres start time`, 409);
-    const before = await readStartTime(deps.sql, parent.port);
-    state.updateMachine(id, { parentPgStartedAt: before.epoch, parentPgStartedText: before.started });
+    // Fixture-only divergence witness: a committed marker before capture, and another after capture.
+    // Reading the start time and inserting the marker share one committed statement so they are ordered atomically.
+    let witness = false;
+    try {
+      witness = await hasMarkerTable(deps.sql, parent.port);
+    } catch {
+      witness = false;
+    }
+    const preToken = randomBytes(8).toString("hex");
+    let before: { epoch: string; started: string };
+    if (witness) {
+      const r = await readStartAndInsertMarker(deps.sql, parent.port, preToken, "pre", parent.id);
+      witness = r.witness;
+      before = { epoch: r.epoch, started: r.started };
+    } else {
+      before = await readStartTime(deps.sql, parent.port);
+    }
+    state.updateMachine(id, {
+      parentPgStartedAt: before.epoch,
+      parentPgStartedText: before.started,
+      ...(witness ? { witnessPreToken: preToken } : {}),
+    });
 
     const capStart = performance.now();
     state.addEvent({ machineId: id, kind: "fork.capture.started", data: { parentId: parent.id, parentStarted: before.started } });
@@ -207,8 +248,20 @@ export async function forkBranch(deps: ForkDeps, options: ForkOptions = {}): Pro
     state.updateMachine(id, { originPointId: point.id });
     state.addEvent({ machineId: id, kind: "fork.capture.done", data: { pointId: point.id, ms: timings.captureMs } });
 
-    const after = await readStartTime(deps.sql, parent.port);
-    state.updateMachine(id, { parentPgStartedAfter: after.epoch, parentPgStartedAfterText: after.started });
+    const postToken = randomBytes(8).toString("hex");
+    let after: { epoch: string; started: string };
+    if (witness) {
+      const r = await readStartAndInsertMarker(deps.sql, parent.port, postToken, "post", parent.id);
+      witness = r.witness;
+      after = { epoch: r.epoch, started: r.started };
+    } else {
+      after = await readStartTime(deps.sql, parent.port);
+    }
+    state.updateMachine(id, {
+      parentPgStartedAfter: after.epoch,
+      parentPgStartedAfterText: after.started,
+      ...(witness ? { witnessPostToken: postToken } : { witnessPreToken: null }),
+    });
     if (after.epoch !== before.epoch) {
       throw new OffshootError("parent-restarted-during-capture", `parent Postgres restarted during capture (${before.started} -> ${after.started})`, 409);
     }
@@ -488,6 +541,7 @@ export async function resetBranch(deps: ForkDeps, id: string): Promise<MachineRe
       error: null,
       readyAt: null,
       hibernatedAt: null,
+      witnessBranchToken: null,
     })!;
 
     const point = await ops.getPoint(originPointId);
@@ -681,22 +735,13 @@ export async function runChecks(deps: ForkDeps, id: string): Promise<ChecksRespo
   const facts = await readFacts(sql, targetPort);
 
   let writerFacts = null;
-  let probe: { onBranch: boolean; onWriter: boolean } | undefined;
-  if (!isWriter) {
-    const writerRow = state.getMachine(writerIdOf(state) ?? "");
-    const writerPort = Number.isFinite(canonicalWriterPort) && canonicalWriterPort > 0 ? canonicalWriterPort : writerRow?.port;
-    if (writerRow && writerRow.status === "running" && writerPort && writerRow.id !== target.id) {
-      try {
-        writerFacts = await readFacts(sql, writerPort);
-        const [branchProbe] = await sql.query<{ present: boolean }>(target.port, "SELECT to_regclass('branch_probe') IS NOT NULL AS present");
-        if (branchProbe?.present) {
-          const [writerProbe] = await sql.query<{ present: boolean }>(writerPort, "SELECT to_regclass('branch_probe') IS NOT NULL AS present");
-          probe = { onBranch: true, onWriter: !!writerProbe?.present };
-        }
-      } catch {
-        writerFacts = null;
-        probe = undefined;
-      }
+  const writerRowForChecks = state.getMachine(writerIdOf(state) ?? "");
+  const writerPortForChecks = Number.isFinite(canonicalWriterPort) && canonicalWriterPort > 0 ? canonicalWriterPort : writerRowForChecks?.port;
+  if (!isWriter && writerRowForChecks && writerRowForChecks.status === "running" && writerPortForChecks && writerRowForChecks.id !== target.id) {
+    try {
+      writerFacts = await readFacts(sql, writerPortForChecks);
+    } catch {
+      writerFacts = null;
     }
   }
 
@@ -710,8 +755,80 @@ export async function runChecks(deps: ForkDeps, id: string): Promise<ChecksRespo
     referenceStartedText,
     referenceAvailable: isWriter ? true : !!target.parentPgStartedAt,
     isWriter,
-    probe,
   });
+
+  // Fixture divergence witness checks: pre-capture marker present, post-capture marker absent, unique branch token only here.
+  if (!isWriter) {
+    const pre = target.witnessPreToken;
+    const post = target.witnessPostToken;
+    const token = target.witnessBranchToken;
+    if (pre && post && token) {
+      const preOnBranch = await hasMarker(sql, target.port, pre);
+      const postOnBranch = await hasMarker(sql, target.port, post);
+      const tokenOnBranch = await hasMarker(sql, target.port, token);
+      let parentChecked = false;
+      let parentHasToken = true;
+      const parent = target.parentId ? state.getMachine(target.parentId) : null;
+      if (parent && parent.port && parent.status === "running") {
+        try {
+          await hasMarker(sql, parent.port, post);
+          parentHasToken = await hasMarker(sql, parent.port, token);
+          parentChecked = true;
+        } catch {
+          parentChecked = false;
+        }
+      }
+      const allSiblings = state.listMachines().filter((m) => m.parentId === target.parentId && m.id !== target.id && m.kind === "branch");
+      let siblingHits = 0;
+      let siblingsChecked = 0;
+      let siblingsSkipped = 0;
+      for (const s of allSiblings) {
+        if (s.status === "running" && s.port) {
+          try {
+            if (await hasMarker(sql, s.port, token)) siblingHits++;
+            siblingsChecked++;
+          } catch {
+            siblingsSkipped++;
+          }
+        } else {
+          siblingsSkipped++;
+        }
+      }
+      checks.push({
+        id: CHECKS.witnessPre,
+        label: "Pre-capture marker present on branch",
+        expected: `${pre.slice(0, 8)}… present`,
+        actual: preOnBranch ? "present" : "absent",
+        pass: preOnBranch,
+        note: "committed on the parent before the point was captured",
+      });
+      checks.push({
+        id: CHECKS.witnessPost,
+        label: "Post-capture marker absent from branch",
+        expected: `${post.slice(0, 8)}… absent`,
+        actual: postOnBranch ? "present" : "absent",
+        pass: !postOnBranch,
+        note: "committed on the parent after capture while load continued",
+      });
+      checks.push({
+        id: CHECKS.branchToken,
+        label: "Branch token stays on the branch",
+        expected: "on branch; absent on parent and siblings",
+        actual: `branch ${tokenOnBranch ? "has token" : "MISSING"} · parent ${parentChecked ? (parentHasToken ? "HAS token" : "absent") : "unavailable"} · siblings ${siblingHits} present / ${siblingsChecked} checked${siblingsSkipped ? ` (${siblingsSkipped} not running)` : ""}`,
+        pass: tokenOnBranch && parentChecked && !parentHasToken && siblingHits === 0,
+        note: `token ${token.slice(0, 8)}… unique per fork; reset issues a new token`,
+      });
+    } else {
+      checks.push({
+        id: CHECKS.divergenceWitness,
+        label: "Divergence witness recorded",
+        expected: "pre, post and branch markers",
+        actual: "unproven — no witness recorded",
+        pass: false,
+        note: "fixture-only verification; fork this branch again (or reset it) on a database with the offshoot_marker table",
+      });
+    }
+  }
   return { machineId: id, at: new Date().toISOString(), checks };
 }
 

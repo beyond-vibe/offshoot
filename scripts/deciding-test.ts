@@ -11,9 +11,9 @@ import { loadConfig, loadDotEnv, readSecrets, gitCommit, ROOT } from "../server/
 import { openDb } from "../server/src/db.ts";
 import { State } from "../server/src/state.ts";
 import { connectVirtax, createVirtaxOps, type VirtaxOps } from "../server/src/virtax/client.ts";
-import { createPgOps, readFacts, readStartTime, buildChecks } from "../server/src/services/checks.ts";
+import { createPgOps, readFacts, readStartTime, hasMarker } from "../server/src/services/checks.ts";
 import { startLoad, type LoadHandle } from "../server/src/services/load.ts";
-import { deleteBranch, forkBranch } from "../server/src/virtax/branches.ts";
+import { deleteBranch, forkBranch, runChecks } from "../server/src/virtax/branches.ts";
 import { OffshootError } from "../server/src/errors.ts";
 import type { EvidenceCheck, EvidenceFile, EvidenceResource, Timings } from "../shared/src/types.ts";
 import { PG_DB, PG_USER } from "../shared/src/constants.ts";
@@ -88,7 +88,7 @@ function writeEvidenceMarkdown(ev: EvidenceFile): void {
 |---|---|---|---|
 ${rows}
 
-**Negative case.** 2 s after the branch was ready, the branch's highest transfer id was **${ev.negative.branchMaxTransferId.toLocaleString("en-US")}** while the writer had reached **${ev.negative.primaryMaxTransferIdAfter.toLocaleString("en-US")}**; \`branch_probe\` ${ev.negative.branchProbeOnPrimary ? "was present" : "was absent"} on the writer. Point-in-time and isolation: ${ev.negative.passed ? "PASS" : "FAIL"}.
+**Negative case (fixture divergence witnesses).** 2 s after the branch was ready, the branch's highest transfer id was **${ev.negative.branchMaxTransferId.toLocaleString("en-US")}** while the writer had reached **${ev.negative.primaryMaxTransferIdAfter.toLocaleString("en-US")}**. The committed pre-capture marker was ${ev.negative.preMarkerOnBranch ? "present" : "ABSENT"} on the branch, the post-capture marker was ${ev.negative.postMarkerOnBranch ? "PRESENT (bad)" : "absent"} there, the unique branch token was ${ev.negative.branchTokenOnWriter ? "PRESENT (bad)" : "absent"} on the writer and ${ev.negative.branchTokenOnSiblings ? "PRESENT (bad)" : "absent"} on running siblings. Point-in-time and isolation: ${ev.negative.passed ? "PASS" : "FAIL"}.
 
 ## Virtax resources (from the run)
 
@@ -221,15 +221,6 @@ async function main(): Promise<void> {
 
     // --- checks on the branch and the writer ---
     if (!branch.port) throw new Error("branch has no port");
-    await sql.query(branch.port, "CREATE TABLE branch_probe (id int PRIMARY KEY, note text)");
-    await sql.query(branch.port, "INSERT INTO branch_probe (id, note) VALUES (1, 'only here')");
-    const branchFacts = await readFacts(sql, branch.port);
-    const writerFacts = await readFacts(sql, writerPort);
-    const [bp] = await sql.query<{ present: boolean }>(branch.port, "SELECT to_regclass('branch_probe') IS NOT NULL AS present");
-    const [wp] = await sql.query<{ present: boolean }>(writerPort, "SELECT to_regclass('branch_probe') IS NOT NULL AS present");
-    const probe = { onBranch: !!bp?.present, onWriter: !!wp?.present };
-    if (!probe.onBranch) throw new Error("branch_probe was not created on the branch");
-
     const branchRow = state.getMachine(branch.id);
     if (!branchRow?.parentPgStartedAt) throw new Error("fork has no parent capture start reference");
     const branchStartNow = await readStartTime(sql, branch.port);
@@ -241,23 +232,34 @@ async function main(): Promise<void> {
       parentStartBefore: branchRow.parentPgStartedText ?? branchRow.parentPgStartedAt,
       parentStartAfter: branchRow.parentPgStartedAfterText ?? branchRow.parentPgStartedAfter ?? "unknown",
       branchStart: branchStartNow.started,
-      method: "pg_postmaster_start_time() on the parent immediately before and after capture, and on the branch once it accepts SQL",
+      method: "pg_postmaster_start_time() on the parent immediately before and after capture, and on the branch once it accepts SQL.",
       passed: continuityPassed,
     };
 
-    const baseChecks = buildChecks({
-      target: branchFacts,
-      writer: writerFacts,
-      expectedTotal,
-      referenceStartedAt: branchRow.parentPgStartedAt,
-      referenceStartedText: branchRow.parentPgStartedText ?? undefined,
-      referenceAvailable: true,
-      isWriter: false,
-      probe,
-    });
+    const uiChecks = await runChecks(deps, branch.id);
+    const baseChecks = uiChecks.checks;
+    const branchFacts = await readFacts(sql, branch.port);
+    const writerFacts = await readFacts(sql, writerPort);
+
+    const preToken = branchRow.witnessPreToken;
+    const postToken = branchRow.witnessPostToken;
+    const branchToken = branchRow.witnessBranchToken;
+    if (!preToken || !postToken || !branchToken) {
+      throw new Error("fixture divergence witness was not recorded (is the offshoot_marker table present on the writer?)");
+    }
+    const preMarkerOnBranch = await hasMarker(sql, branch.port, preToken);
+    const postMarkerOnBranch = await hasMarker(sql, branch.port, postToken);
+    const branchTokenOnWriter = await hasMarker(sql, writerPort, branchToken);
+    let branchTokenOnSiblings = false;
+    const siblingRows = state
+      .listMachines()
+      .filter((m) => m.id !== branch.id && m.kind === "branch" && m.status === "running" && !!m.port && m.parentId === branchRow.parentId);
+    for (const sibling of siblingRows) {
+      if (await hasMarker(sql, sibling.port!, branchToken)) branchTokenOnSiblings = true;
+    }
     const branchMax = BigInt(branchFacts.max_transfer_id);
     const writerMax = BigInt(writerFacts.max_transfer_id);
-    const negativePassed = branchMax < writerMax && !probe.onWriter;
+    const negativePassed = branchMax < writerMax && preMarkerOnBranch && !postMarkerOnBranch && !branchTokenOnWriter && !branchTokenOnSiblings;
 
     const speedRatio = totalMs > 0 ? round1(baselineMs / totalMs) : 0;
     const extraChecks: EvidenceCheck[] = [
@@ -321,7 +323,8 @@ async function main(): Promise<void> {
     if (branch.dataDiskId) vx(["disk", "get", branch.dataDiskId]);
     if (branch.portId) vx(["port", "get", branch.portId]);
     vx(["machine", "get", writer.machineId]);
-    if (writer.portId) vx(["port", "get", writer.portId]);
+    if (writerPortId) vx(["port", "get", writerPortId]);
+    if (writer.portId && writer.portId !== writerPortId) vx(["port", "get", writer.portId]);
     writeFileSync(join(evidenceDir, `virtax-${runId}.txt`), vxDump.join("\n"));
 
     const resources: EvidenceResource[] = [
@@ -332,7 +335,8 @@ async function main(): Promise<void> {
       ...(branch.portId ? [{ kind: "port", id: branch.portId, name: `${branch.address}:${branch.port}`, phase: "branch public port" }] : []),
       ...(branch.networkId ? [{ kind: "network", id: branch.networkId, name: "offshoot-branches" }] : []),
       { kind: "machine", id: writer.machineId!, name: writer.name, phase: "running (writer)" },
-      ...(writer.portId ? [{ kind: "port", id: writer.portId, name: `writer public port :${writer.port}`, phase: "stable writer port" }] : []),
+      ...(writerPortId ? [{ kind: "port", id: writerPortId, name: `writer entry port :${writerPort}`, phase: "stable writer port" }] : []),
+      ...(writer.portId && writer.portId !== writerPortId ? [{ kind: "port", id: writer.portId, name: `writer own port :${writer.port}` }] : []),
     ];
 
     // --- AWS environment info (no account id) ---
@@ -392,7 +396,10 @@ async function main(): Promise<void> {
       negative: {
         branchMaxTransferId: Number(branchMax),
         primaryMaxTransferIdAfter: Number(writerMax),
-        branchProbeOnPrimary: probe.onWriter,
+        preMarkerOnBranch,
+        postMarkerOnBranch,
+        branchTokenOnWriter,
+        branchTokenOnSiblings,
         passed: negativePassed,
       },
       caveats: [
@@ -443,6 +450,7 @@ async function main(): Promise<void> {
       await deleteBranch(deps, branchId).catch((e) => log(`cleanup failed: ${(e as Error).message}`));
     }
     await ops.close();
+    await sql.close?.();
     state.close();
   }
 }

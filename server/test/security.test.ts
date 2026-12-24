@@ -25,6 +25,8 @@ const facts = (over: Partial<DbFacts> = {}): DbFacts => ({
   events: "10",
   max_transfer_id: "10",
   orphans: "0",
+  orphan_events: "0",
+  duplicate_event_pairs: "0",
   ...over,
 });
 
@@ -50,7 +52,10 @@ describe("checks never pass unless the evidence supports them", () => {
 
   it("fails pairing when transfers are unpaired or events lag", () => {
     expect(byId(buildChecks({ ...BASE, target: facts({ orphans: "1" }), writer: facts() }))["paired-rows"]?.pass).toBe(false);
+    expect(byId(buildChecks({ ...BASE, target: facts({ orphan_events: "1" }), writer: facts() }))["paired-rows"]?.pass).toBe(false);
+    expect(byId(buildChecks({ ...BASE, target: facts({ duplicate_event_pairs: "1" }), writer: facts() }))["paired-rows"]?.pass).toBe(false);
     expect(byId(buildChecks({ ...BASE, target: facts({ transfers: "10", events: "9" }), writer: facts() }))["paired-rows"]?.pass).toBe(false);
+    expect(byId(buildChecks({ ...BASE, target: facts({ transfers: "10", events: "11" }), writer: facts() }))["paired-rows"]?.pass).toBe(false);
   });
 
   it("fails no-restart when the branch start differs from the parent capture reference or the reference is missing", () => {
@@ -72,13 +77,6 @@ describe("checks never pass unless the evidence supports them", () => {
     expect(byId(buildChecks({ ...BASE, target: facts(), writer: null }))["point-in-time"]?.pass).toBe(false);
     const ahead = byId(buildChecks({ ...BASE, target: facts({ max_transfer_id: "15" }), writer: facts({ max_transfer_id: "12" }) }));
     expect(ahead["point-in-time"]?.pass).toBe(false);
-  });
-
-  it("fails the isolation check if the probe table also exists on the writer", () => {
-    const c = byId(buildChecks({ ...BASE, target: facts(), writer: facts(), probe: { onBranch: true, onWriter: true } }));
-    expect(c["probe-isolation"]?.pass).toBe(false);
-    const ok = byId(buildChecks({ ...BASE, target: facts(), writer: facts(), probe: { onBranch: true, onWriter: false } }));
-    expect(ok["probe-isolation"]?.pass).toBe(true);
   });
 
   it("omits branch-only checks for the writer itself", () => {

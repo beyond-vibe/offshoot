@@ -1,1 +1,1 @@
-INSERT INTO events (transfer_id, payload) VALUES (0, '{"note":"branch write"}'::jsonb) RETURNING id
+WITH t AS (INSERT INTO transfers (from_id, to_id, amount) VALUES (1, 2, 10) RETURNING id) INSERT INTO events (transfer_id, payload) SELECT id, '{"note":"branch write"}'::jsonb FROM t RETURNING id, transfer_id

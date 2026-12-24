@@ -27,7 +27,7 @@ function ev(runId = "2026-12-24t00-00-00z", pass = true) {
       { id: "b", label: "B", expected: "x", actual: "y", pass: false },
     ],
     resources: [],
-    negative: { branchMaxTransferId: 1, primaryMaxTransferIdAfter: 2, branchProbeOnPrimary: false, passed: true },
+    negative: { branchMaxTransferId: 1, primaryMaxTransferIdAfter: 2, preMarkerOnBranch: true, postMarkerOnBranch: false, branchTokenOnWriter: false, branchTokenOnSiblings: false, passed: true },
     caveats: [],
   };
 }

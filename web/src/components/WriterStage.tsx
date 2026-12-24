@@ -107,7 +107,7 @@ export function WriterStage(props: {
         loading={checksLoading}
         error={checksError}
         onRun={onRunChecks}
-        note="Checks compare the writer with its seeded ledger invariant and its original Postgres start time."
+        note="Checks compare the writer with its seeded ledger invariant and 1:1 event pairing; fork continuity is measured at capture (history of restarts since provisioning is shown above)."
       />
 
       <p className="stage__note">SQL runs on branches only. The writer stays read-only here.</p>

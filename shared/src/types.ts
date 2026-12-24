@@ -180,7 +180,10 @@ export interface EvidenceLoad {
 export interface EvidenceNegative {
   branchMaxTransferId: number;
   primaryMaxTransferIdAfter: number;
-  branchProbeOnPrimary: boolean;
+  preMarkerOnBranch: boolean;
+  postMarkerOnBranch: boolean;
+  branchTokenOnWriter: boolean;
+  branchTokenOnSiblings: boolean;
   passed: boolean;
 }
 

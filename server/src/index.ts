@@ -51,6 +51,7 @@ async function main(): Promise<void> {
       await app.close();
     } finally {
       if (ops) await ops.close();
+      if (sql) await sql.close?.().catch(() => {});
       state.close();
     }
   };

@@ -35,7 +35,7 @@ Diagram: [diagrams/lineage-promote.svg](diagrams/lineage-promote.svg) · [PNG](d
 - `server/src/virtax/client.ts` — the only file that calls the virtax SDK (`VirtaxOps` interface + real implementation + retry for `disk-not-let-go`).
 - `server/src/virtax/provision.ts` — idempotent primary setup: networks, secret store, Postgres image/data disk, machine, writer port, initial start time.
 - `server/src/virtax/branches.ts` — fork, hibernate/wake, promote, reset, delete, reconcile, checks.
-- `server/src/services/checks.ts` — SQL facts query, pg client (`waitReady`, `query`, `run`) and pure check builders (ledger total, paired rows, no-restart, point-in-time, probe isolation).
+- `server/src/services/checks.ts` — SQL facts query, pg client (`waitReady`, `query`, `run`) and pure check builders (ledger total, 1:1 paired rows, no-restart, point-in-time, fixture divergence witness markers).
 - `server/src/services/load.ts` — invariant-preserving write load + atomic `.offshoot/load-stats.json`.
 - `server/src/services/evidence.ts` — validated evidence file access (`latest.json`, `deciding-test-<runId>.json`).
 - `server/src/routes/*.ts` + `server/src/app.ts` — HTTP API, zod validation, error mapping, static SPA fallback.

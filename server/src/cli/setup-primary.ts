@@ -38,6 +38,12 @@ async function main(): Promise<void> {
       `reconcile: writer ${state.getSetting("writer_machine_id") ?? "?"} ${rec.writerOk ? "verified" : "BLOCKED"}${rec.writerBlocked ? ` (${rec.writerBlocked})` : ""}; checked ${rec.checked}, marked failed ${rec.markedFailed}`,
     );
 
+    const schemaSql = readFileSync(join(ROOT, "fixtures/schema.sql"), "utf8");
+    if (state.getSetting("seeded") === "1" && machine.port) {
+      // Idempotent: add any new fixture tables (e.g. offshoot_marker) to the primary without reseeding.
+      await sql.query(machine.port, schemaSql, [], 120_000);
+    }
+
     if (state.getSetting("seeded") !== "1") {
       const transfers = Number(process.env.OFFSHOOT_SEED_TRANSFERS ?? DEFAULT_SEED_TRANSFERS);
       if (!Number.isInteger(transfers) || transfers < 10_000 || transfers > 10_000_000) {
@@ -84,6 +90,7 @@ async function main(): Promise<void> {
     }
   } finally {
     await ops.close();
+    await sql.close?.();
     state.close();
   }
 }

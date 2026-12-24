@@ -127,7 +127,10 @@ export function FactsList({ ev }: { ev: EvidenceFile }) {
     ["Fork steps", `capture ${ev.timings.captureMs} ms · copy ${ev.timings.copyMs} ms · start ${ev.timings.createMs} ms · first SQL ${ev.timings.readyMs} ms`],
     ["Continuity reference", ev.continuity ? `parent before ${ev.continuity.parentStartBefore} · after ${ev.continuity.parentStartAfter} · branch ${ev.continuity.branchStart} · ${ev.continuity.passed ? "identical" : "MISMATCH"}` : `postmaster start ${ev.postmasterStart} (no capture reference recorded)`],
     ["Run", `${ev.runId} · finished ${ev.finishedAt} · commit ${ev.commit}`],
-    ["Negative case", `branch max ${fmtNum(ev.negative.branchMaxTransferId)} vs writer max ${fmtNum(ev.negative.primaryMaxTransferIdAfter)} · probe on writer: ${ev.negative.branchProbeOnPrimary ? "yes" : "no"} · ${ev.negative.passed ? "passed" : "failed"}`],
+    [
+      "Negative case",
+      `branch max ${fmtNum(ev.negative.branchMaxTransferId)} vs writer max ${fmtNum(ev.negative.primaryMaxTransferIdAfter)} · pre-marker on branch: ${ev.negative.preMarkerOnBranch ? "yes" : "no"} · post-marker on branch: ${ev.negative.postMarkerOnBranch ? "yes (bad)" : "no"} · branch token on writer: ${ev.negative.branchTokenOnWriter ? "yes (bad)" : "no"} · on siblings: ${ev.negative.branchTokenOnSiblings ? "yes (bad)" : "no"} · ${ev.negative.passed ? "passed" : "failed"}`,
+    ],
   ];
   return (
     <section className="evidence-section" aria-label="Run facts">

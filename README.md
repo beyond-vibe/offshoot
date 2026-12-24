@@ -2,13 +2,13 @@
 
 **Fork a running Postgres database — memory, cache and disks — into an isolated, writable branch on your own virtax cluster, with no dump, no restore and no Postgres restart.**
 
-**Result (run `2026-12-23t23-06-37z`):** a 491 MiB Postgres 17 database under 8 concurrent writers was forked into a branch that answered SQL in **1.71 s** (capture 0.90 s · disk copy 0.11 s · start 0.32 s · first SQL 0.34 s). `pg_dump -Fc` + `createdb` + `pg_restore` of the same dataset took **15.22 s** — **8.9× slower**. All 9 checks passed, including identical `pg_postmaster_start_time()` on writer and branch (Postgres never restarted), a holding ledger invariant, zero failed writer transactions during capture + fork, and a branch probe table absent from the writer.
-→ **[Read the full case and checks in `EVIDENCE.md`](EVIDENCE.md)** · [machine-readable run](evidence/latest.json) · [virtax resource dump](evidence/virtax-2026-12-23t23-06-37z.txt) · [screenshot of the evidence page](docs/screenshots/evidence-1440.png)
+**Result (run `2026-12-24t00-15-35z`):** a 493 MiB Postgres 17 database under 8 concurrent writers was forked into a branch that answered SQL in **3.08 s** (capture 1.16 s · disk copy 0.12 s · start 0.68 s · first SQL 0.75 s). `pg_dump -Fc` + `createdb` + `pg_restore` of the same dataset took **16.97 s** — **5.5× slower**. All 12 checks passed, including identical `pg_postmaster_start_time()` on writer and branch (Postgres never restarted), a holding ledger invariant with 1:1 transfer/event pairing, zero failed writer transactions during capture + fork, and fixture divergence witnesses (a committed pre-capture marker present on the branch, a post-capture marker absent, and a unique branch token absent from the writer and siblings).
+→ **[Read the full case and checks in `EVIDENCE.md`](EVIDENCE.md)** · [machine-readable run](evidence/latest.json) · [virtax resource dump](evidence/virtax-2026-12-24t00-15-35z.txt) · [screenshot of the evidence page](docs/screenshots/evidence-1440.png)
 *Mode and principal limitation:* recorded run measured once for the fork and once for the baseline, on AWS `ap-southeast-1` with a single `m8i.xlarge` worker using **EC2 nested virtualization**, on a synthetic fixture. These are not bare-metal figures or a promise for other hardware or workloads.
 
 **Runnable entry point (local controller):** after [Running](#running), open **`http://127.0.0.1:4310`** — the workspace forks the writer, shows the timing and proof checks, and runs SQL only on branches. **`pnpm deciding-test`** reproduces the evidence above on a live cluster.
 
-**Try it in 60 seconds** (no cluster needed): (1) read [EVIDENCE.md](EVIDENCE.md) and the checks table (20 s); (2) open [evidence/latest.json](evidence/latest.json) and [evidence/virtax-2026-12-23t23-06-37z.txt](evidence/virtax-2026-12-23t23-06-37z.txt) to see the virtax point, disks, machine and port IDs captured before cleanup (20 s); (3) look at the two screens in [docs/screenshots/](docs/screenshots/) (10 s); (4) to change an input safely, run the stack and click **Fork from primary**, then run a preset in the branch SQL console — writes run only against the branch, never the writer (about 15 minutes to provision, see [Running](#running); the fork itself takes about 1–2 s).
+**Try it in 60 seconds** (no cluster needed): (1) read [EVIDENCE.md](EVIDENCE.md) and the checks table (20 s); (2) open [evidence/latest.json](evidence/latest.json) and [evidence/virtax-2026-12-24t00-15-35z.txt](evidence/virtax-2026-12-24t00-15-35z.txt) to see the virtax point, disks, machine and port IDs captured before cleanup (20 s); (3) look at the two screens in [docs/screenshots/](docs/screenshots/) (10 s); (4) to change an input safely, run the stack and click **Fork from primary**, then run a preset in the branch SQL console — writes run only against the branch, never the writer (about 15 minutes to provision, see [Running](#running); the fork itself takes about 1–2 s).
 
 ---
 
@@ -26,7 +26,7 @@
 
 ## User Experience
 
-- **Primary workflow.** Open the workspace (`/`) → the writer is selected and shows ledger total, live commit rate and Postgres start time → click **Fork from primary** → a new branch node appears in the lineage rail with an elapsed timer, then a `1.71 s` readout with four proportional step timings, copyable resource IDs and a DSN → run SQL (presets: risky migration, a write, a branch-only table, invariant check) on the branch → inspect the proof checks and event log → hibernate/wake, reset from the origin point, promote the branch to writer, or delete it.
+- **Primary workflow.** Open the workspace (`/`) → the writer is selected and shows ledger total, live commit rate and Postgres start time → click **Fork from primary** → a new branch node appears in the lineage rail with an elapsed timer, then a `3.08 s` readout with four proportional step timings, copyable resource IDs and a DSN → run SQL (presets: risky migration, a write, a branch-only table, invariant check) on the branch → inspect the proof checks and event log → hibernate/wake, reset from the origin point, promote the branch to writer, or delete it.
 - **Activation moment.** The branch is queryable before the reader expects a copy to exist — and `Postgres never restarted` shows PASS on the same screen.
 - **Important interactions.** Guarded lifecycle actions (writer cannot be hibernated, reset, deleted; branches with children cannot be reset or deleted), confirm dialogs, copy-to-clipboard IDs and DSN, keyboard-driven dialog focus trap, live polling while an operation runs.
 - **Differentiation.** Every other tool in the comparison copies data through the database or a filesystem. Offshoot forks the *machine that is running the database* and proves the absence of a restart.
@@ -67,7 +67,7 @@ What becomes possible that was difficult or slow before: a writable, isolated co
 
 - **How each judging criterion is addressed:**
   - *What it does with virtax:* the branch's existence, isolation, lifecycle, promotion and no-restart property all come from virtax primitives (table above); removing points/disk-copy/ports leaves the slow dump/restore baseline.
-  - *How hard the problem is:* consistency of a live-forked database under concurrent writes, proof of no restart (`pg_postmaster_start_time()`), point-in-time boundary, isolation probe, promotion with compensation, cleanup and reconcile, all exercised through a real SDK against a real cluster.
+  - *How hard the problem is:* consistency of a live-forked database under concurrent writes, proof of no restart (`pg_postmaster_start_time()`), point-in-time boundary, divergence witnessed by fixture markers, promotion with compensation and identity verification, cleanup and reconcile, all exercised through a real SDK against a real cluster.
   - *How well it is built:* typed TypeScript controller with a 4-table SQLite state model, zod-validated HTTP API, single mutation lock, failure compensation, 63 automated tests including 16 security/misleading-output tests, a designed accessible UI, and a reproducible deciding test (`pnpm deciding-test`). Evidence: [EVIDENCE.md](EVIDENCE.md), [docs/security-review.md](docs/security-review.md), [docs/design-review.md](docs/design-review.md).
 
 ## Provenance
@@ -79,7 +79,7 @@ What becomes possible that was difficult or slow before: a writable, isolated co
 
 ## Architecture
 
-**System overview.** One Node.js 24 TypeScript controller (Fastify 5, `node:sqlite`, `pg`, virtax SDK) runs on the operator's machine, serves the built React 19 SPA at `127.0.0.1:4310`, and talks gRPC to the virtax control node on AWS plus SQL to Postgres machines through allocated public ports. The AWS cluster is provisioned by `infra/aws/*.sh`: one `m7i.large` control + ingress instance, one `m8i.xlarge` worker with EC2 nested virtualization enabled, an S3 bucket as the virtax pool, two Elastic IPs, and a security group restricted to the operator's IP. A live-fork run creates a point, two disk copies, a machine, a port and (optionally) probe SQL; the evidence page reads the latest deciding-test JSON.
+**System overview.** One Node.js 24 TypeScript controller (Fastify 5, `node:sqlite`, `pg`, virtax SDK) runs on the operator's machine, serves the built React 19 SPA at `127.0.0.1:4310`, and talks gRPC to the virtax control node on AWS plus SQL to Postgres machines through allocated public ports. The AWS cluster is provisioned by `infra/aws/*.sh`: one `m7i.large` control + ingress instance, one `m8i.xlarge` worker with EC2 nested virtualization enabled, an S3 bucket as the virtax pool, two Elastic IPs, and a security group restricted to the operator's IP. A live-fork run creates a point, two disk copies, a machine and a port, and records a per-fork divergence witness in the fixture schema; the evidence page reads the latest deciding-test JSON.
 
 - **Major components:** `server/src/virtax/{client,provision,branches}.ts` own all virtax calls and the fork/lifecycle state machine; `server/src/services/{checks,load,evidence}.ts` own SQL facts/checks, the load generator and evidence files; `server/src/routes/*` own the HTTP contract; `shared/` holds types, zod schemas and constants; `web/src` is the SPA; `scripts/deciding-test.ts` runs the proof; `infra/aws/` provisions and tears down AWS.
 - **Backend decision.** A backend is required (secrets, privileged orchestration, persistence, SQL verification, evidence) — see `ARCHITECTURE.md` in the build notes for the full alternatives matrix. Node/TypeScript was chosen because virtax's first-class SDK and gRPC protos are TypeScript, `pg` and the React UI share types via `shared/`, and Node 24's built-in SQLite removes native build steps. Alternatives rejected: frontend-only (cannot hold keys), serverless/edge (no long-lived gRPC + local SQLite), Rust (no SDK advantage, more code for the same product), Python (weaker end-to-end types).
@@ -88,7 +88,7 @@ What becomes possible that was difficult or slow before: a writable, isolated co
 - **Frontend/backend boundary:** the SPA never calls virtax or Postgres directly; every action is an authenticated-by-locality HTTP call to the controller, which is the only holder of the virtax key and Postgres password.
 - **Technical decisions and trade-offs:** see [docs/security-review.md](docs/security-review.md), [docs/design-review.md](docs/design-review.md), and the build package `DECISIONS.md` (D01–D42) in the discovery folder.
 
-**Live-fork sequence** — what one click does, and where the 1.71 s goes (`docs/diagrams/fork-sequence.svg` · `docs/diagrams/src/fork-sequence.html`):
+**Live-fork sequence** — what one click does, and where the 3.08 s goes (`docs/diagrams/fork-sequence.svg` · `docs/diagrams/src/fork-sequence.html`):
 
 ![Fork sequence: controller, virtax cluster and branch Postgres across capture, disk copy, start and first SQL](docs/diagrams/fork-sequence.png)
 
@@ -147,21 +147,21 @@ pnpm deciding-test    # live deciding test; updates evidence/latest.json and EVI
 
 - **Recorded result:** [EVIDENCE.md](EVIDENCE.md) and the Evidence page at `http://127.0.0.1:4310/evidence` render the latest run; screenshots in [docs/screenshots/](docs/screenshots/). A static showcase page is generated from the same evidence in Wave 3 (`pnpm showcase:build`).
 - **Live local flow (about 60 seconds once the stack is up):** start `pnpm load --seconds 60` in one terminal and `pnpm start` in another → open `http://127.0.0.1:4310/` → click **Fork from primary** → watch the creating timer, then the `~1–2 s` readout and PASS checks → choose **Risky migration** (14,139 rows, ~0.8 s) or **Branch-only table** and click **Run** → see the result table and the writer's checks stay green → try **Hibernate** / **Wake**, **Promote to writer** (then promote `primary` back), **Reset**, **Delete**.
-- **What the judge should try first:** open the Evidence page, then fork and run **Branch-only table** on the branch; check the `Branch writes stay on the branch` and `Postgres never restarted` proofs and compare with the writer's `Ledger total` and start time.
+- **What the judge should try first:** open the Evidence page, then fork and run **Try a write** or **Branch-only table** on the branch; see the paired transfer/event check stay green, the `Pre-capture marker present`, `Post-capture marker absent` and `Branch token stays on the branch` witness checks pass, and compare with the writer's `Ledger total`.
 - **Required setup:** the AWS cluster and primary above. The controller has no login because it binds `127.0.0.1`. There is no permanently hosted live instance; the repo is self-contained and the recorded evidence is readable without running anything.
 
 ## Verification
 
 | Claim | Status | How to check |
 |---|---|---|
-| Fork of a running Postgres resumes in-memory processes without restart | **Real, live on AWS virtax** | `evidence/latest.json` → `no-restart` check (epoch equality with `2026-12-23T22:42:41Z`); re-run `pnpm deciding-test` |
-| Branch data is consistent at the capture instant | **Real** | `ledger-total` + `paired-rows` checks on the branch (ledger 2,000,000,000; 0 unmatched transfers) |
-| Writer had zero failed transactions during capture + fork | **Real** | `primary-failures` check (0 failed; 103 committed in the window); load stats in `.offshoot/load-stats.json` |
-| Branch writes stay isolated; post-capture writes are absent | **Real** | `probe-isolation`, `negative`, `point-in-time` checks; SQL console on branch vs 403 on writer |
-| Timing vs baseline | **Real, one run each** | `readyMs` 1705 vs `baselineMs` 15217 (8.9×); see caveats in `EVIDENCE.md` |
-| virtax resource IDs | **Real, captured before cleanup** | `evidence/virtax-2026-12-23t23-06-37z.txt` (point, disks, machine, port, network outputs); branches are deleted after the run, so IDs are historical — re-run to observe new live resources with `vx` |
+| Fork of a running Postgres resumes in-memory processes without restart | **Real, live on AWS virtax** | `evidence/latest.json` → `continuity` block (parent start before/after capture equals branch start) and `no-restart` check (`2026-12-23T23:29:01Z`); re-run `pnpm deciding-test` |
+| Branch data is consistent at the capture instant | **Real** | `ledger-total` + `paired-rows` checks on the branch (ledger 2,000,000,000; 0 unmatched transfers, 0 orphan events, 0 duplicate pairs) |
+| Writer had zero failed transactions during capture + fork | **Real** | `primary-failures` check (0 failed in the window); load stats in `.offshoot/load-stats.json` |
+| Branch writes stay isolated; post-capture writes are absent | **Real** | fixture witness checks `witness-pre`, `witness-post`, `branch-token` (pre marker present on branch, post marker absent, unique branch token absent on parent/siblings), `negative`, `point-in-time`; SQL console on branch vs 403 on writer |
+| Timing vs baseline | **Real, one run each** | `readyMs` 3077 vs `baselineMs` 16974 (5.5×); see caveats in `EVIDENCE.md` |
+| virtax resource IDs | **Real, captured before cleanup** | `evidence/virtax-2026-12-24t00-15-35z.txt` (point, disks, machine, ports, network outputs); branches are deleted after the run, so IDs are historical — re-run to observe new live resources with `vx` |
 | Lifecycle (hibernate/wake/promote/reset/delete) | **Real** | Browser E2E on the cluster (T14/T17 notes); API + orchestration tests |
-| Controller API, state machine, validation | **Real** | `pnpm test` (63 tests; fake `VirtaxOps` for deterministic failure paths) |
+| Controller API, state machine, validation | **Real** | `pnpm test` (75 tests; fake `VirtaxOps` for deterministic failure paths) |
 | Fixture data | **Synthetic** (not user data) | `fixtures/schema.sql`, `fixtures/seed.sql`; ledger invariant checked |
 | Load generator | **Real Postgres writes**, with `synchronous_commit=off` on the fixture primary | `server/src/services/load.ts`; caveat recorded in evidence |
 | Static showcase / README evidence snapshot | **Recorded snapshot**, not a live app | `showcase/` generated from `evidence/latest.json` (Wave 3), labelled as such |
@@ -180,7 +180,7 @@ Known limits: the same Postgres password is inherited by every branch; public br
 
 ## Limitations and Roadmap
 
-- **One run each, nested CPU.** The 1.71 s vs 15.22 s comparison (8.9×) is a single fork and a single baseline on an `m8i.xlarge` EC2 instance with nested virtualization, not repeated trials or bare metal. Absolute times vary with storage and memory state; the proof checks (no restart, invariant, isolation) are independent of timing.
+- **One run each, nested CPU.** The 3.08 s vs 16.97 s comparison (5.5×) is a single fork and a single baseline on an `m8i.xlarge` EC2 instance with nested virtualization, not repeated trials or bare metal. Absolute times vary with storage and memory state; the proof checks (no restart, invariant, isolation) are independent of timing.
 - **Single worker.** The cluster has one worker, so live migration across workers is not demonstrated; points and branches still fork on that worker and hibernate/wake.
 - **Postgres 17 only**, no data masking, no continuous replication/CDC, no automatic migration diffing or CI app. Branches are point-in-time snapshots and do not follow later writer changes.
 - **Same password across branches**, and plain TCP to public Postgres ports (restricted by security group).
