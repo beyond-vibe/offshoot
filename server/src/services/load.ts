@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { Pool } from "pg";
-import type { LoadStats } from "../../../shared/src/types.ts";
+import type { LoadFailureSample, LoadPhaseStats, LoadSample, LoadStats } from "../../../shared/src/types.ts";
 
 export interface LoadOptions {
   host: string;
@@ -15,6 +15,17 @@ export interface LoadOptions {
   maxAccounts?: number;
 }
 
+export interface LoadSamples {
+  commits: LoadSample[];
+  failures: LoadFailureSample[];
+}
+
+export interface LoadPhaseWindows {
+  before: [number, number];
+  during: [number, number];
+  after: [number, number];
+}
+
 export interface LoadHandle {
   /** Stop after the in-flight transaction of each worker finishes. Resolves with the final stats. */
   stop(): Promise<LoadStats>;
@@ -22,6 +33,8 @@ export interface LoadHandle {
   done: Promise<LoadStats>;
   /** Latest snapshot. */
   stats(): LoadStats;
+  /** Timestamped commit and failure samples (copies). */
+  samples(): LoadSamples;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -30,6 +43,41 @@ function percentile(sorted: number[], p: number): number | null {
   if (sorted.length === 0) return null;
   const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil((p / 100) * sorted.length) - 1));
   return Math.round(sorted[idx]! * 10) / 10;
+}
+
+/** Longest gap between consecutive commits (by timestamp); null when fewer than two commits. */
+export function maxGapBetween(commits: LoadSample[]): number | null {
+  if (commits.length < 2) return null;
+  const sorted = [...commits].sort((a, b) => a.at - b.at);
+  let max = 0;
+  for (let i = 1; i < sorted.length; i++) max = Math.max(max, sorted[i]!.at - sorted[i - 1]!.at);
+  return Math.round(max * 10) / 10;
+}
+
+/** Pure summary of samples in a half-open window [fromMs, toMs). */
+export function summarizePhase(samples: LoadSamples, fromMs: number, toMs: number): LoadPhaseStats {
+  const commits = samples.commits.filter((s) => s.at >= fromMs && s.at < toMs).sort((a, b) => a.at - b.at);
+  const failures = samples.failures.filter((f) => f.at >= fromMs && f.at < toMs);
+  const latencies = commits.map((c) => c.ms).sort((a, b) => a - b);
+  return {
+    fromMs,
+    toMs,
+    committed: commits.length,
+    failed: failures.length,
+    p50Ms: percentile(latencies, 50),
+    p95Ms: percentile(latencies, 95),
+    maxGapMs: maxGapBetween(commits),
+    failures,
+  };
+}
+
+/** Pure phase slicing: before capture, capture→ready, ready→stop. */
+export function summarizeSamples(samples: LoadSamples, phases: LoadPhaseWindows): { before: LoadPhaseStats; during: LoadPhaseStats; after: LoadPhaseStats } {
+  return {
+    before: summarizePhase(samples, phases.before[0], phases.before[1]),
+    during: summarizePhase(samples, phases.during[0], phases.during[1]),
+    after: summarizePhase(samples, phases.after[0], phases.after[1]),
+  };
 }
 
 function writeStats(path: string | undefined, stats: LoadStats): void {
@@ -62,6 +110,7 @@ export function startLoad(options: LoadOptions): LoadHandle {
   let failed = 0;
   let rolledBack = 0;
   const latencies: number[] = [];
+  const samples: LoadSamples = { commits: [], failures: [] };
   let ratePerSec = 0;
   let lastCommitted = 0;
   let stopping = false;
@@ -80,6 +129,8 @@ export function startLoad(options: LoadOptions): LoadHandle {
       ratePerSec: Math.round(ratePerSec * 10) / 10,
       p50Ms: percentile(sorted, 50),
       p95Ms: percentile(sorted, 95),
+      maxGapMs: maxGapBetween(samples.commits),
+      failures: [...samples.failures],
       ...(seconds !== undefined ? { seconds } : {}),
     };
     lastSnapshot = stats;
@@ -116,10 +167,13 @@ export function startLoad(options: LoadOptions): LoadHandle {
           await c.query("INSERT INTO events(transfer_id, payload) VALUES ($1, '{\"load\":true}'::jsonb)", [Number(ins.rows[0]?.id ?? 0)]);
           await c.query("COMMIT");
           committed++;
-          latencies.push(performance.now() - t0);
+          const ms = performance.now() - t0;
+          latencies.push(ms);
+          samples.commits.push({ at: Date.now(), ms: Math.round(ms * 10) / 10 });
           if (latencies.length > 2000) latencies.shift();
-        } catch {
+        } catch (e) {
           failed++;
+          samples.failures.push({ at: Date.now(), error: (e as Error)?.message ?? String(e) });
           try {
             await c.query("ROLLBACK");
             rolledBack++;
@@ -157,6 +211,7 @@ export function startLoad(options: LoadOptions): LoadHandle {
     },
     done,
     stats: () => finished ?? lastSnapshot,
+    samples: () => ({ commits: [...samples.commits], failures: [...samples.failures] }),
   };
 }
 

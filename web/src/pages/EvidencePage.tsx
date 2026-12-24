@@ -8,8 +8,10 @@ import {
   Caveats,
   ChecksTable,
   ComparisonBars,
+  DirectControl,
   FactsList,
   ResourcesTable,
+  RunsTable,
   VerdictBand,
   fmtBytes,
   fmtMs,
@@ -111,12 +113,21 @@ export function EvidencePage({ state, refresh }: PageProps) {
         <strong>{fmtMs(ev.readyMs)}</strong>; <span className="mono">pg_dump</span> + <span className="mono">pg_restore</span> of the same dataset took{" "}
         <strong>{fmtMs(ev.baselineMs)}</strong>. Recorded from commit <span className="mono">{ev.commit}</span>, run{" "}
         <span className="mono">{ev.runId}</span>.
+        {ev.runs && ev.runs.length > 1 && (
+          <>
+            {" "}
+            Across {ev.runs.length} product runs ({ev.runs.filter((r) => r.pass).length} passed; run 1 cold, later runs warm), the headline shows run{" "}
+            {ev.representativeRun ?? "—"} ({ev.pass ? "the slowest run" : "the first failing run"}); every run is listed below.
+          </>
+        )}
       </p>
 
       <VerdictBand ev={ev} />
       <ComparisonBars ev={ev} />
+      <RunsTable ev={ev} />
       <ChecksTable ev={ev} />
       <FactsList ev={ev} />
+      <DirectControl ev={ev} />
       <ResourcesTable ev={ev} onCopied={(ok) => setToast({ id: Date.now(), message: ok ? "Copied to clipboard" : "Could not copy", kind: ok ? "info" : "fail" })} />
       <Caveats ev={ev} />
 

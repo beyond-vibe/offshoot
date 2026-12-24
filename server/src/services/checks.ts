@@ -217,6 +217,12 @@ export async function readFacts(sql: SqlOps, port: number): Promise<DbFacts> {
   return row;
 }
 
+/** Lightweight writer read (uses the transfers primary key) for the point-in-time boundary comparison. */
+export async function readMaxTransferId(sql: SqlOps, port: number): Promise<string> {
+  const [row] = await sql.query<{ max_transfer_id: string }>(port, "SELECT COALESCE(MAX(id), 0)::text AS max_transfer_id FROM transfers");
+  return row?.max_transfer_id ?? "0";
+}
+
 export function formatInt(value: string | number | bigint): string {
   const s = String(value);
   if (!/^-?\d+$/.test(s)) return s;
@@ -225,7 +231,7 @@ export function formatInt(value: string | number | bigint): string {
 
 export interface BuildChecksInput {
   target: DbFacts;
-  writer: DbFacts | null;
+  writer: { max_transfer_id: string } | null;
   expectedTotal: string;
   /** Branch: the parent's pg_postmaster_start_time() immediately before capture. Writer: the provisioning-time start (history only). */
   referenceStartedAt: string;

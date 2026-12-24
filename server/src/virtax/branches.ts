@@ -4,6 +4,7 @@ import type { Config } from "../config.ts";
 import { OffshootError } from "../errors.ts";
 import {
   readFacts,
+  readMaxTransferId,
   readStartTime,
   readMarker,
   setMarker,
@@ -914,12 +915,12 @@ export async function runChecks(deps: ForkDeps, id: string): Promise<ChecksRespo
   const targetPort = isWriter && Number.isFinite(canonicalWriterPort) && canonicalWriterPort > 0 ? canonicalWriterPort : target.port;
   const facts = await readFacts(sql, targetPort);
 
-  let writerFacts = null;
+  let writerFacts: { max_transfer_id: string } | null = null;
   const writerRowForChecks = state.getMachine(writerIdOf(state) ?? "");
   const writerPortForChecks = Number.isFinite(canonicalWriterPort) && canonicalWriterPort > 0 ? canonicalWriterPort : writerRowForChecks?.port;
   if (!isWriter && writerRowForChecks && writerRowForChecks.status === "running" && writerPortForChecks && writerRowForChecks.id !== target.id) {
     try {
-      writerFacts = await readFacts(sql, writerPortForChecks);
+      writerFacts = { max_transfer_id: await readMaxTransferId(sql, writerPortForChecks) };
     } catch {
       writerFacts = null;
     }

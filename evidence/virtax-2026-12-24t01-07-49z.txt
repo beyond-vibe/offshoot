@@ -1,0 +1,709 @@
+=== run 1 (cold) branch b-a72a ===
+$ vx cluster version
+The cluster runs build f4b34be023851dd2.
+It applies changes by rules 9.
+
+
+$ vx node list
+NAME       KIND     ARCHITECTURE  ADDRESS        MEMBERSHIP  PLACEMENT  HEALTH  BUILD             RULES
+ctl-0      control  x86-64        172.31.41.227                                 f4b34be023851dd2  5-9
+ingress-0  ingress  x86-64        172.31.32.11   serving                alive   f4b34be023851dd2  5-9
+worker-0   worker   x86-64        172.31.45.197  serving     included   alive   f4b34be023851dd2  5-9
+
+
+$ vx machine get mch_2857a7cc38ef9dcd661d
+          ID: mch_2857a7cc38ef9dcd661d
+        Name: offshoot-b-a72a
+        Kind: oci
+Architecture: x86-64
+       Phase: running
+      Worker: worker-0
+  Processors: 2 of at most 4
+      Memory: 2 GiB of at most 4 GiB
+     Devices: boot  block  dsk_ef7316fe7c8122a49fb2
+              data  block  dsk_3d0cd799826832ad5894  /var/lib/postgresql/data
+              eth0  net  net_ebb0d1e15d61a381f7fa  10.64.0.3  out: everything
+     Command: docker-entrypoint.sh postgres
+When it ends: restart-on-failure
+ Stop signal: INT
+   Variables: GOSU_VERSION=1.20
+              LANG=en_US.utf8
+              PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/lib/postgresql/17/bin
+              PGDATA=/var/lib/postgresql/data/pgdata
+              PG_MAJOR=17
+              PG_VERSION=17.12-1.pgdg13+1
+              POSTGRES_DB=appdb
+              POSTGRES_PASSWORD from sto_4daa890ac86d4a333731/POSTGRES_PASSWORD
+      Labels: offshoot=1
+
+
+
+$ vx point get pnt_6aac72867ec137a3b10a
+          ID: pnt_6aac72867ec137a3b10a
+        Name: offshoot-b-a72a-from-1
+     Machine: mch_10f5befb05f26af3b5e4
+       Ready: yes
+        Kind: oci
+Architecture: x86-64
+  Processors: 2
+      Memory: 2 GiB
+       Disks: boot  dsk_267523101b490beee5ab
+              data  dsk_17f53d6095dbeb24cf6c
+      Labels: offshoot=1
+
+
+
+$ vx disk get dsk_ef7316fe7c8122a49fb2
+          ID: dsk_ef7316fe7c8122a49fb2
+        Name: offshoot-b-a72a-boot-0wpa
+        Size: 10 GiB
+       State: ready
+       Image: docker.io/library/postgres:17
+Architecture: x86-64
+     Command: docker-entrypoint.sh postgres
+   Variables: GOSU_VERSION
+              LANG
+              PATH
+              PGDATA
+              PG_MAJOR
+              PG_VERSION
+      Labels: offshoot=1
+
+
+
+$ vx disk get dsk_3d0cd799826832ad5894
+    ID: dsk_3d0cd799826832ad5894
+  Name: offshoot-b-a72a-data-0wpa
+  Size: 10 GiB
+ State: ready
+Labels: offshoot=1
+
+
+
+$ vx port get prt_66661d35007c433502c8
+     ID: prt_66661d35007c433502c8
+   Name: offshoot-b-a72a-port-0wpa
+Address: 172.31.41.227:31777/tcp
+  Range: ports
+     To: mch_2857a7cc38ef9dcd661d:eth0:5432
+   From: everyone
+ Labels: offshoot=1
+
+
+
+$ vx machine get mch_10f5befb05f26af3b5e4
+          ID: mch_10f5befb05f26af3b5e4
+        Name: offshoot-primary
+        Kind: oci
+Architecture: x86-64
+       Phase: running
+      Worker: worker-0
+  Processors: 2 of at most 4
+      Memory: 2 GiB of at most 4 GiB
+     Devices: boot  block  dsk_b78cd504075bb3f2105a
+              data  block  dsk_6254d50dd0aabe7e5e86  /var/lib/postgresql/data
+              eth0  net  net_462821e185e2ad5be684  10.64.0.2  out: everything
+     Command: docker-entrypoint.sh postgres
+When it ends: restart-on-failure
+ Stop signal: INT
+   Variables: GOSU_VERSION=1.20
+              LANG=en_US.utf8
+              PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/lib/postgresql/17/bin
+              PGDATA=/var/lib/postgresql/data/pgdata
+              PG_MAJOR=17
+              PG_VERSION=17.12-1.pgdg13+1
+              POSTGRES_DB=appdb
+              POSTGRES_PASSWORD from sto_4daa890ac86d4a333731/POSTGRES_PASSWORD
+      Labels: offshoot=1
+
+
+
+$ vx port get prt_bef634a4462ecb133595
+     ID: prt_bef634a4462ecb133595
+   Name: offshoot-primary-port
+Address: 172.31.41.227:30843/tcp
+  Range: ports
+     To: mch_10f5befb05f26af3b5e4:eth0:5432
+   From: everyone
+ Labels: offshoot=1
+
+
+
+$ vx port get prt_8f1f19b6472c8f072bf7
+     ID: prt_8f1f19b6472c8f072bf7
+   Name: offshoot-b-35a1-demoted
+Address: 172.31.41.227:32176/tcp
+  Range: ports
+     To: mch_10f5befb05f26af3b5e4:eth0:5432
+   From: everyone
+ Labels: offshoot=1
+
+
+
+=== run 2 (warm) branch b-20f4 ===
+$ vx cluster version
+The cluster runs build f4b34be023851dd2.
+It applies changes by rules 9.
+
+
+$ vx node list
+NAME       KIND     ARCHITECTURE  ADDRESS        MEMBERSHIP  PLACEMENT  HEALTH  BUILD             RULES
+ctl-0      control  x86-64        172.31.41.227                                 f4b34be023851dd2  5-9
+ingress-0  ingress  x86-64        172.31.32.11   serving                alive   f4b34be023851dd2  5-9
+worker-0   worker   x86-64        172.31.45.197  serving     included   alive   f4b34be023851dd2  5-9
+
+
+$ vx machine get mch_0b9a08a02e6bd93b0b11
+          ID: mch_0b9a08a02e6bd93b0b11
+        Name: offshoot-b-20f4
+        Kind: oci
+Architecture: x86-64
+       Phase: running
+      Worker: worker-0
+  Processors: 2 of at most 4
+      Memory: 2 GiB of at most 4 GiB
+     Devices: boot  block  dsk_9538c72b731f588c26c4
+              data  block  dsk_7c170e4567b2e4785d02  /var/lib/postgresql/data
+              eth0  net  net_ebb0d1e15d61a381f7fa  10.64.0.3  out: everything
+     Command: docker-entrypoint.sh postgres
+When it ends: restart-on-failure
+ Stop signal: INT
+   Variables: GOSU_VERSION=1.20
+              LANG=en_US.utf8
+              PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/lib/postgresql/17/bin
+              PGDATA=/var/lib/postgresql/data/pgdata
+              PG_MAJOR=17
+              PG_VERSION=17.12-1.pgdg13+1
+              POSTGRES_DB=appdb
+              POSTGRES_PASSWORD from sto_4daa890ac86d4a333731/POSTGRES_PASSWORD
+      Labels: offshoot=1
+
+
+
+$ vx point get pnt_87276181d38f67765269
+          ID: pnt_87276181d38f67765269
+        Name: offshoot-b-20f4-from-1
+     Machine: mch_10f5befb05f26af3b5e4
+       Ready: yes
+        Kind: oci
+Architecture: x86-64
+  Processors: 2
+      Memory: 2 GiB
+       Disks: boot  dsk_32c4ef498937cfa3e52a
+              data  dsk_db0382b99587b87067ab
+      Labels: offshoot=1
+
+
+
+$ vx disk get dsk_9538c72b731f588c26c4
+          ID: dsk_9538c72b731f588c26c4
+        Name: offshoot-b-20f4-boot-p1b5
+        Size: 10 GiB
+       State: ready
+       Image: docker.io/library/postgres:17
+Architecture: x86-64
+     Command: docker-entrypoint.sh postgres
+   Variables: GOSU_VERSION
+              LANG
+              PATH
+              PGDATA
+              PG_MAJOR
+              PG_VERSION
+      Labels: offshoot=1
+
+
+
+$ vx disk get dsk_7c170e4567b2e4785d02
+    ID: dsk_7c170e4567b2e4785d02
+  Name: offshoot-b-20f4-data-p1b5
+  Size: 10 GiB
+ State: ready
+Labels: offshoot=1
+
+
+
+$ vx port get prt_8a23c97ae8b924f78f59
+     ID: prt_8a23c97ae8b924f78f59
+   Name: offshoot-b-20f4-port-p1b5
+Address: 172.31.41.227:31392/tcp
+  Range: ports
+     To: mch_0b9a08a02e6bd93b0b11:eth0:5432
+   From: everyone
+ Labels: offshoot=1
+
+
+
+$ vx machine get mch_10f5befb05f26af3b5e4
+          ID: mch_10f5befb05f26af3b5e4
+        Name: offshoot-primary
+        Kind: oci
+Architecture: x86-64
+       Phase: running
+      Worker: worker-0
+  Processors: 2 of at most 4
+      Memory: 2 GiB of at most 4 GiB
+     Devices: boot  block  dsk_b78cd504075bb3f2105a
+              data  block  dsk_6254d50dd0aabe7e5e86  /var/lib/postgresql/data
+              eth0  net  net_462821e185e2ad5be684  10.64.0.2  out: everything
+     Command: docker-entrypoint.sh postgres
+When it ends: restart-on-failure
+ Stop signal: INT
+   Variables: GOSU_VERSION=1.20
+              LANG=en_US.utf8
+              PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/lib/postgresql/17/bin
+              PGDATA=/var/lib/postgresql/data/pgdata
+              PG_MAJOR=17
+              PG_VERSION=17.12-1.pgdg13+1
+              POSTGRES_DB=appdb
+              POSTGRES_PASSWORD from sto_4daa890ac86d4a333731/POSTGRES_PASSWORD
+      Labels: offshoot=1
+
+
+
+$ vx port get prt_bef634a4462ecb133595
+     ID: prt_bef634a4462ecb133595
+   Name: offshoot-primary-port
+Address: 172.31.41.227:30843/tcp
+  Range: ports
+     To: mch_10f5befb05f26af3b5e4:eth0:5432
+   From: everyone
+ Labels: offshoot=1
+
+
+
+$ vx port get prt_8f1f19b6472c8f072bf7
+     ID: prt_8f1f19b6472c8f072bf7
+   Name: offshoot-b-35a1-demoted
+Address: 172.31.41.227:32176/tcp
+  Range: ports
+     To: mch_10f5befb05f26af3b5e4:eth0:5432
+   From: everyone
+ Labels: offshoot=1
+
+
+
+=== run 3 (warm) branch b-76aa ===
+$ vx cluster version
+The cluster runs build f4b34be023851dd2.
+It applies changes by rules 9.
+
+
+$ vx node list
+NAME       KIND     ARCHITECTURE  ADDRESS        MEMBERSHIP  PLACEMENT  HEALTH  BUILD             RULES
+ctl-0      control  x86-64        172.31.41.227                                 f4b34be023851dd2  5-9
+ingress-0  ingress  x86-64        172.31.32.11   serving                alive   f4b34be023851dd2  5-9
+worker-0   worker   x86-64        172.31.45.197  serving     included   alive   f4b34be023851dd2  5-9
+
+
+$ vx machine get mch_1fd1e17049e3a0c3c1be
+          ID: mch_1fd1e17049e3a0c3c1be
+        Name: offshoot-b-76aa
+        Kind: oci
+Architecture: x86-64
+       Phase: running
+      Worker: worker-0
+  Processors: 2 of at most 4
+      Memory: 2 GiB of at most 4 GiB
+     Devices: boot  block  dsk_b7c74d67fd2cfee17db7
+              data  block  dsk_2f4fbcf434a77e413a9f  /var/lib/postgresql/data
+              eth0  net  net_ebb0d1e15d61a381f7fa  10.64.0.3  out: everything
+     Command: docker-entrypoint.sh postgres
+When it ends: restart-on-failure
+ Stop signal: INT
+   Variables: GOSU_VERSION=1.20
+              LANG=en_US.utf8
+              PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/lib/postgresql/17/bin
+              PGDATA=/var/lib/postgresql/data/pgdata
+              PG_MAJOR=17
+              PG_VERSION=17.12-1.pgdg13+1
+              POSTGRES_DB=appdb
+              POSTGRES_PASSWORD from sto_4daa890ac86d4a333731/POSTGRES_PASSWORD
+      Labels: offshoot=1
+
+
+
+$ vx point get pnt_987e3566d1ed85ef96c0
+          ID: pnt_987e3566d1ed85ef96c0
+        Name: offshoot-b-76aa-from-1
+     Machine: mch_10f5befb05f26af3b5e4
+       Ready: yes
+        Kind: oci
+Architecture: x86-64
+  Processors: 2
+      Memory: 2 GiB
+       Disks: boot  dsk_2017d1fc33b1d867c8df
+              data  dsk_6e60082559ff87dd0732
+      Labels: offshoot=1
+
+
+
+$ vx disk get dsk_b7c74d67fd2cfee17db7
+          ID: dsk_b7c74d67fd2cfee17db7
+        Name: offshoot-b-76aa-boot-63o6
+        Size: 10 GiB
+       State: ready
+       Image: docker.io/library/postgres:17
+Architecture: x86-64
+     Command: docker-entrypoint.sh postgres
+   Variables: GOSU_VERSION
+              LANG
+              PATH
+              PGDATA
+              PG_MAJOR
+              PG_VERSION
+      Labels: offshoot=1
+
+
+
+$ vx disk get dsk_2f4fbcf434a77e413a9f
+    ID: dsk_2f4fbcf434a77e413a9f
+  Name: offshoot-b-76aa-data-63o6
+  Size: 10 GiB
+ State: ready
+Labels: offshoot=1
+
+
+
+$ vx port get prt_b9c8b4bec6660b024b66
+     ID: prt_b9c8b4bec6660b024b66
+   Name: offshoot-b-76aa-port-63o6
+Address: 172.31.41.227:31385/tcp
+  Range: ports
+     To: mch_1fd1e17049e3a0c3c1be:eth0:5432
+   From: everyone
+ Labels: offshoot=1
+
+
+
+$ vx machine get mch_10f5befb05f26af3b5e4
+          ID: mch_10f5befb05f26af3b5e4
+        Name: offshoot-primary
+        Kind: oci
+Architecture: x86-64
+       Phase: running
+      Worker: worker-0
+  Processors: 2 of at most 4
+      Memory: 2 GiB of at most 4 GiB
+     Devices: boot  block  dsk_b78cd504075bb3f2105a
+              data  block  dsk_6254d50dd0aabe7e5e86  /var/lib/postgresql/data
+              eth0  net  net_462821e185e2ad5be684  10.64.0.2  out: everything
+     Command: docker-entrypoint.sh postgres
+When it ends: restart-on-failure
+ Stop signal: INT
+   Variables: GOSU_VERSION=1.20
+              LANG=en_US.utf8
+              PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/lib/postgresql/17/bin
+              PGDATA=/var/lib/postgresql/data/pgdata
+              PG_MAJOR=17
+              PG_VERSION=17.12-1.pgdg13+1
+              POSTGRES_DB=appdb
+              POSTGRES_PASSWORD from sto_4daa890ac86d4a333731/POSTGRES_PASSWORD
+      Labels: offshoot=1
+
+
+
+$ vx port get prt_bef634a4462ecb133595
+     ID: prt_bef634a4462ecb133595
+   Name: offshoot-primary-port
+Address: 172.31.41.227:30843/tcp
+  Range: ports
+     To: mch_10f5befb05f26af3b5e4:eth0:5432
+   From: everyone
+ Labels: offshoot=1
+
+
+
+$ vx port get prt_8f1f19b6472c8f072bf7
+     ID: prt_8f1f19b6472c8f072bf7
+   Name: offshoot-b-35a1-demoted
+Address: 172.31.41.227:32176/tcp
+  Range: ports
+     To: mch_10f5befb05f26af3b5e4:eth0:5432
+   From: everyone
+ Labels: offshoot=1
+
+
+
+=== run 4 (warm) branch b-8568 ===
+$ vx cluster version
+The cluster runs build f4b34be023851dd2.
+It applies changes by rules 9.
+
+
+$ vx node list
+NAME       KIND     ARCHITECTURE  ADDRESS        MEMBERSHIP  PLACEMENT  HEALTH  BUILD             RULES
+ctl-0      control  x86-64        172.31.41.227                                 f4b34be023851dd2  5-9
+ingress-0  ingress  x86-64        172.31.32.11   serving                alive   f4b34be023851dd2  5-9
+worker-0   worker   x86-64        172.31.45.197  serving     included   alive   f4b34be023851dd2  5-9
+
+
+$ vx machine get mch_1a0a224e4b805dd39f22
+          ID: mch_1a0a224e4b805dd39f22
+        Name: offshoot-b-8568
+        Kind: oci
+Architecture: x86-64
+       Phase: running
+      Worker: worker-0
+  Processors: 2 of at most 4
+      Memory: 2 GiB of at most 4 GiB
+     Devices: boot  block  dsk_8edc5705827c593a28cc
+              data  block  dsk_2e02eaf6fc36aec689d8  /var/lib/postgresql/data
+              eth0  net  net_ebb0d1e15d61a381f7fa  10.64.0.3  out: everything
+     Command: docker-entrypoint.sh postgres
+When it ends: restart-on-failure
+ Stop signal: INT
+   Variables: GOSU_VERSION=1.20
+              LANG=en_US.utf8
+              PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/lib/postgresql/17/bin
+              PGDATA=/var/lib/postgresql/data/pgdata
+              PG_MAJOR=17
+              PG_VERSION=17.12-1.pgdg13+1
+              POSTGRES_DB=appdb
+              POSTGRES_PASSWORD from sto_4daa890ac86d4a333731/POSTGRES_PASSWORD
+      Labels: offshoot=1
+
+
+
+$ vx point get pnt_af0fdf432ff443c24abb
+          ID: pnt_af0fdf432ff443c24abb
+        Name: offshoot-b-8568-from-1
+     Machine: mch_10f5befb05f26af3b5e4
+       Ready: yes
+        Kind: oci
+Architecture: x86-64
+  Processors: 2
+      Memory: 2 GiB
+       Disks: boot  dsk_8ff833225842a2e2b9c6
+              data  dsk_892ba6fcbc74144be214
+      Labels: offshoot=1
+
+
+
+$ vx disk get dsk_8edc5705827c593a28cc
+          ID: dsk_8edc5705827c593a28cc
+        Name: offshoot-b-8568-boot-49g0
+        Size: 10 GiB
+       State: ready
+       Image: docker.io/library/postgres:17
+Architecture: x86-64
+     Command: docker-entrypoint.sh postgres
+   Variables: GOSU_VERSION
+              LANG
+              PATH
+              PGDATA
+              PG_MAJOR
+              PG_VERSION
+      Labels: offshoot=1
+
+
+
+$ vx disk get dsk_2e02eaf6fc36aec689d8
+    ID: dsk_2e02eaf6fc36aec689d8
+  Name: offshoot-b-8568-data-49g0
+  Size: 10 GiB
+ State: ready
+Labels: offshoot=1
+
+
+
+$ vx port get prt_4b350a02968ac1410deb
+     ID: prt_4b350a02968ac1410deb
+   Name: offshoot-b-8568-port-49g0
+Address: 172.31.41.227:31137/tcp
+  Range: ports
+     To: mch_1a0a224e4b805dd39f22:eth0:5432
+   From: everyone
+ Labels: offshoot=1
+
+
+
+$ vx machine get mch_10f5befb05f26af3b5e4
+          ID: mch_10f5befb05f26af3b5e4
+        Name: offshoot-primary
+        Kind: oci
+Architecture: x86-64
+       Phase: running
+      Worker: worker-0
+  Processors: 2 of at most 4
+      Memory: 2 GiB of at most 4 GiB
+     Devices: boot  block  dsk_b78cd504075bb3f2105a
+              data  block  dsk_6254d50dd0aabe7e5e86  /var/lib/postgresql/data
+              eth0  net  net_462821e185e2ad5be684  10.64.0.2  out: everything
+     Command: docker-entrypoint.sh postgres
+When it ends: restart-on-failure
+ Stop signal: INT
+   Variables: GOSU_VERSION=1.20
+              LANG=en_US.utf8
+              PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/lib/postgresql/17/bin
+              PGDATA=/var/lib/postgresql/data/pgdata
+              PG_MAJOR=17
+              PG_VERSION=17.12-1.pgdg13+1
+              POSTGRES_DB=appdb
+              POSTGRES_PASSWORD from sto_4daa890ac86d4a333731/POSTGRES_PASSWORD
+      Labels: offshoot=1
+
+
+
+$ vx port get prt_bef634a4462ecb133595
+     ID: prt_bef634a4462ecb133595
+   Name: offshoot-primary-port
+Address: 172.31.41.227:30843/tcp
+  Range: ports
+     To: mch_10f5befb05f26af3b5e4:eth0:5432
+   From: everyone
+ Labels: offshoot=1
+
+
+
+$ vx port get prt_8f1f19b6472c8f072bf7
+     ID: prt_8f1f19b6472c8f072bf7
+   Name: offshoot-b-35a1-demoted
+Address: 172.31.41.227:32176/tcp
+  Range: ports
+     To: mch_10f5befb05f26af3b5e4:eth0:5432
+   From: everyone
+ Labels: offshoot=1
+
+
+
+=== run 5 (warm) branch b-32bb ===
+$ vx cluster version
+The cluster runs build f4b34be023851dd2.
+It applies changes by rules 9.
+
+
+$ vx node list
+NAME       KIND     ARCHITECTURE  ADDRESS        MEMBERSHIP  PLACEMENT  HEALTH  BUILD             RULES
+ctl-0      control  x86-64        172.31.41.227                                 f4b34be023851dd2  5-9
+ingress-0  ingress  x86-64        172.31.32.11   serving                alive   f4b34be023851dd2  5-9
+worker-0   worker   x86-64        172.31.45.197  serving     included   alive   f4b34be023851dd2  5-9
+
+
+$ vx machine get mch_837e42f20921dd7656e8
+          ID: mch_837e42f20921dd7656e8
+        Name: offshoot-b-32bb
+        Kind: oci
+Architecture: x86-64
+       Phase: running
+      Worker: worker-0
+  Processors: 2 of at most 4
+      Memory: 2 GiB of at most 4 GiB
+     Devices: boot  block  dsk_6b696c950e6d5072a26d
+              data  block  dsk_5dc8e3e96437b4de5a11  /var/lib/postgresql/data
+              eth0  net  net_ebb0d1e15d61a381f7fa  10.64.0.3  out: everything
+     Command: docker-entrypoint.sh postgres
+When it ends: restart-on-failure
+ Stop signal: INT
+   Variables: GOSU_VERSION=1.20
+              LANG=en_US.utf8
+              PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/lib/postgresql/17/bin
+              PGDATA=/var/lib/postgresql/data/pgdata
+              PG_MAJOR=17
+              PG_VERSION=17.12-1.pgdg13+1
+              POSTGRES_DB=appdb
+              POSTGRES_PASSWORD from sto_4daa890ac86d4a333731/POSTGRES_PASSWORD
+      Labels: offshoot=1
+
+
+
+$ vx point get pnt_2707e993a88c35b08222
+          ID: pnt_2707e993a88c35b08222
+        Name: offshoot-b-32bb-from-1
+     Machine: mch_10f5befb05f26af3b5e4
+       Ready: yes
+        Kind: oci
+Architecture: x86-64
+  Processors: 2
+      Memory: 2 GiB
+       Disks: boot  dsk_52511f11fbb9dc173bcb
+              data  dsk_75b6ffe46941e892b227
+      Labels: offshoot=1
+
+
+
+$ vx disk get dsk_6b696c950e6d5072a26d
+          ID: dsk_6b696c950e6d5072a26d
+        Name: offshoot-b-32bb-boot-q6zl
+        Size: 10 GiB
+       State: ready
+       Image: docker.io/library/postgres:17
+Architecture: x86-64
+     Command: docker-entrypoint.sh postgres
+   Variables: GOSU_VERSION
+              LANG
+              PATH
+              PGDATA
+              PG_MAJOR
+              PG_VERSION
+      Labels: offshoot=1
+
+
+
+$ vx disk get dsk_5dc8e3e96437b4de5a11
+    ID: dsk_5dc8e3e96437b4de5a11
+  Name: offshoot-b-32bb-data-q6zl
+  Size: 10 GiB
+ State: ready
+Labels: offshoot=1
+
+
+
+$ vx port get prt_3f028ba9c358b38900e0
+     ID: prt_3f028ba9c358b38900e0
+   Name: offshoot-b-32bb-port-q6zl
+Address: 172.31.41.227:32253/tcp
+  Range: ports
+     To: mch_837e42f20921dd7656e8:eth0:5432
+   From: everyone
+ Labels: offshoot=1
+
+
+
+$ vx machine get mch_10f5befb05f26af3b5e4
+          ID: mch_10f5befb05f26af3b5e4
+        Name: offshoot-primary
+        Kind: oci
+Architecture: x86-64
+       Phase: running
+      Worker: worker-0
+  Processors: 2 of at most 4
+      Memory: 2 GiB of at most 4 GiB
+     Devices: boot  block  dsk_b78cd504075bb3f2105a
+              data  block  dsk_6254d50dd0aabe7e5e86  /var/lib/postgresql/data
+              eth0  net  net_462821e185e2ad5be684  10.64.0.2  out: everything
+     Command: docker-entrypoint.sh postgres
+When it ends: restart-on-failure
+ Stop signal: INT
+   Variables: GOSU_VERSION=1.20
+              LANG=en_US.utf8
+              PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/lib/postgresql/17/bin
+              PGDATA=/var/lib/postgresql/data/pgdata
+              PG_MAJOR=17
+              PG_VERSION=17.12-1.pgdg13+1
+              POSTGRES_DB=appdb
+              POSTGRES_PASSWORD from sto_4daa890ac86d4a333731/POSTGRES_PASSWORD
+      Labels: offshoot=1
+
+
+
+$ vx port get prt_bef634a4462ecb133595
+     ID: prt_bef634a4462ecb133595
+   Name: offshoot-primary-port
+Address: 172.31.41.227:30843/tcp
+  Range: ports
+     To: mch_10f5befb05f26af3b5e4:eth0:5432
+   From: everyone
+ Labels: offshoot=1
+
+
+
+$ vx port get prt_8f1f19b6472c8f072bf7
+     ID: prt_8f1f19b6472c8f072bf7
+   Name: offshoot-b-35a1-demoted
+Address: 172.31.41.227:32176/tcp
+  Range: ports
+     To: mch_10f5befb05f26af3b5e4:eth0:5432
+   From: everyone
+ Labels: offshoot=1
+
+

@@ -53,6 +53,30 @@ export interface ChecksResponse {
   error?: string;
 }
 
+export interface LoadSample {
+  /** Wall-clock time the transaction committed, epoch milliseconds. */
+  at: number;
+  /** Transaction latency in milliseconds. */
+  ms: number;
+}
+
+export interface LoadFailureSample {
+  at: number;
+  error: string;
+}
+
+export interface LoadPhaseStats {
+  fromMs: number;
+  toMs: number;
+  committed: number;
+  failed: number;
+  p50Ms: number | null;
+  p95Ms: number | null;
+  /** Longest gap between consecutive commits inside this phase; null when fewer than two commits. */
+  maxGapMs: number | null;
+  failures: LoadFailureSample[];
+}
+
 export interface LoadStats {
   running: boolean;
   startedAt: string;
@@ -63,6 +87,8 @@ export interface LoadStats {
   ratePerSec: number;
   p50Ms: number | null;
   p95Ms: number | null;
+  maxGapMs?: number | null;
+  failures?: LoadFailureSample[];
   seconds?: number;
 }
 
@@ -184,6 +210,13 @@ export interface EvidenceLoad {
   rolledBack: number;
   p50Ms: number | null;
   p95Ms: number | null;
+  maxGapMs?: number | null;
+  failures?: LoadFailureSample[];
+  phases?: {
+    before: LoadPhaseStats;
+    during: LoadPhaseStats;
+    after: LoadPhaseStats;
+  };
   warmupSeconds?: number;
   seconds?: number;
 }
@@ -206,6 +239,50 @@ export interface EvidenceContinuity {
   passed: boolean;
 }
 
+export interface EvidenceRun {
+  run: number;
+  condition: "cold" | "warm";
+  pass: boolean;
+  timings: Timings & { totalMs: number };
+  readyMs: number;
+  /** fork.requested event time to fork.ready event time (the user-perceived wait). */
+  clickToWritableMs: number;
+  requestedToCaptureMs: number;
+  captureToReadyMs: number;
+  baselineMs: number;
+  speedRatio: number;
+  failedTx: number;
+  postmasterStart: string;
+  continuity: EvidenceContinuity;
+  load: EvidenceLoad;
+  negative: EvidenceNegative;
+  checks: EvidenceCheck[];
+  resources: EvidenceResource[];
+  captureStartAt: string;
+  readyAt: string;
+  error?: string;
+}
+
+export interface EvidenceDirectControlRun {
+  run: number;
+  ok: boolean;
+  totalMs: number;
+  phases: { captureMs: number; copyMs: number; createMs: number; readyMs: number };
+  error?: string;
+}
+
+export interface EvidenceDirectControl {
+  method: string;
+  caveat: string;
+  runs: EvidenceDirectControlRun[];
+  minMs: number | null;
+  medianMs: number | null;
+  maxMs: number | null;
+  failedRuns: number;
+  load?: EvidenceLoad;
+  error?: string;
+}
+
 export interface EvidenceFile {
   runId: string;
   startedAt: string;
@@ -220,6 +297,7 @@ export interface EvidenceFile {
   baselineMethod: string;
   speedRatio: number;
   readyMs: number;
+  clickToWritableMs?: number;
   failedTx: number;
   postmasterStart: string;
   load: EvidenceLoad;
@@ -227,4 +305,8 @@ export interface EvidenceFile {
   resources: EvidenceResource[];
   negative: EvidenceNegative;
   caveats: string[];
+  runs?: EvidenceRun[];
+  /** 1-based index of the run whose results are the headline fields above (first failing run, else slowest run). */
+  representativeRun?: number;
+  directSdkControl?: EvidenceDirectControl;
 }

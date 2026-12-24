@@ -19,7 +19,7 @@ export function VerdictBand({ ev }: { ev: EvidenceFile }) {
     <section className={`verdict${ev.pass ? "" : " verdict--fail"}`} aria-label="Verdict">
       {!ev.pass && <div className="verdict__fail">FAILED · one or more checks did not pass — see checks below</div>}
       <div className="verdict__cell">
-        <span className="label">Ready in</span>
+        <span className="label">{ev.runs && ev.runs.length > 1 ? `Ready in · run ${ev.representativeRun ?? "—"}/${ev.runs.length}` : "Ready in"}</span>
         <span className="verdict__value">{fmtMs(ev.readyMs)}</span>
       </div>
       <div className="verdict__cell">
@@ -67,10 +67,118 @@ export function ComparisonBars({ ev }: { ev: EvidenceFile }) {
         <span className="bar-row__value mono">{fmtMs(ev.readyMs)}</span>
       </div>
       <p className="bars__caption">
-        One run each on the same {fmtBytes(ev.fixture.dbSizeBytes)} dataset. Baseline: {ev.baselineMethod}. Fork: point capture + disk copies + machine start
-        under live load ({ev.load.concurrency} writers).
+        {ev.runs && ev.runs.length > 1
+          ? `${ev.runs.length} paired runs on the same ${fmtBytes(ev.fixture.dbSizeBytes)} dataset (headline is run ${ev.representativeRun ?? "—"}).`
+          : `One run each on the same ${fmtBytes(ev.fixture.dbSizeBytes)} dataset.`}{" "}
+        Baseline: {ev.baselineMethod}. Fork: point capture + disk copies + machine start under live load ({ev.load.concurrency} writers).
         {ev.environment.region ? ` ${ev.environment.region}` : ""}
         {ev.environment.workerInstanceType ? `, ${ev.environment.workerInstanceType} nested` : ""}, Postgres {ev.environment.postgresVersion?.split(" ")[0] ?? "17"}.
+      </p>
+    </section>
+  );
+}
+
+export function RunsTable({ ev }: { ev: EvidenceFile }) {
+  if (!ev.runs || ev.runs.length === 0) return null;
+  const passed = ev.runs.filter((r) => r.pass).length;
+  return (
+    <section className="evidence-section" aria-label="Repeated runs">
+      <div className="evidence-section__head">
+        <span className="label">Runs{ev.runs.length > 1 ? ` · ${passed}/${ev.runs.length} passed · headline = run ${ev.representativeRun ?? "—"}` : ""}</span>
+        <span className="label mono">first cold · rest warm</span>
+      </div>
+      <div className="table-wrap">
+        <table className="data runs-table">
+          <thead>
+            <tr>
+              <th>Run</th>
+              <th>Condition</th>
+              <th>Ready</th>
+              <th>Baseline</th>
+              <th>Ratio</th>
+              <th>Failed tx</th>
+              <th>Longest gap during</th>
+              <th>Click→writable</th>
+              <th>Checks</th>
+              <th>Result</th>
+            </tr>
+          </thead>
+          <tbody>
+            {ev.runs.map((r) => (
+              <tr key={r.run}>
+                <td className="mono">{r.run}</td>
+                <td>{r.condition}</td>
+                <td className="mono">{r.readyMs} ms</td>
+                <td className="mono">{fmtNum(r.baselineMs)} ms</td>
+                <td className="mono">{r.speedRatio}×</td>
+                <td className="mono">{r.failedTx}</td>
+                <td className="mono">{r.load.phases?.during.maxGapMs ?? "—"} ms</td>
+                <td className="mono">{r.clickToWritableMs} ms</td>
+                <td className="mono">
+                  {r.checks.filter((c) => c.pass).length}/{r.checks.length}
+                </td>
+                <td>
+                  <span className={`stamp ${r.pass ? "stamp--pass" : "stamp--fail"} evidence-stamp`}>{r.pass ? "PASS" : "FAIL"}</span>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+export function DirectControl({ ev }: { ev: EvidenceFile }) {
+  const c = ev.directSdkControl;
+  if (!c) return null;
+  return (
+    <section className="evidence-section" aria-label="Direct SDK control">
+      <div className="evidence-section__head">
+        <span className="label">Direct virtax SDK control · informational, not a gate</span>
+        <span className="label mono">
+          {c.runs.length - c.failedRuns}/{c.runs.length} ok
+        </span>
+      </div>
+      <p className="muted" style={{ fontSize: 13, lineHeight: 1.5 }}>
+        Raw SDK capture → disk copy → machine → port → <span className="mono">SELECT 1</span>, bypassing controller state, events and witness markers.
+        {c.runs.length > 0 ? ` Median ${c.medianMs ?? "—"} ms · min ${c.minMs ?? "—"} ms · max ${c.maxMs ?? "—"} ms.` : ""}
+        {c.error ? ` Error: ${c.error}` : ""}
+      </p>
+      {c.runs.length > 0 && (
+        <div className="table-wrap">
+          <table className="data runs-table">
+            <thead>
+              <tr>
+                <th>Run</th>
+                <th>Result</th>
+                <th>Total ms</th>
+                <th>Capture ms</th>
+                <th>Copy ms</th>
+                <th>Create ms</th>
+                <th>First SQL ms</th>
+              </tr>
+            </thead>
+            <tbody>
+              {c.runs.map((r) => (
+                <tr key={r.run}>
+                  <td className="mono">{r.run}</td>
+                  <td>
+                    <span className={`stamp ${r.ok ? "stamp--pass" : "stamp--fail"} evidence-stamp`}>{r.ok ? "OK" : "FAIL"}</span>
+                  </td>
+                  <td className="mono">{r.totalMs}</td>
+                  <td className="mono">{r.phases.captureMs}</td>
+                  <td className="mono">{r.phases.copyMs}</td>
+                  <td className="mono">{r.phases.createMs}</td>
+                  <td className="mono">{r.phases.readyMs}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <p className="muted" style={{ fontSize: 12, lineHeight: 1.5, marginTop: 8 }}>
+        {c.caveat}
       </p>
     </section>
   );
@@ -80,7 +188,9 @@ export function ChecksTable({ ev }: { ev: EvidenceFile }) {
   return (
     <section className="evidence-section" aria-label="Checks">
       <div className="evidence-section__head">
-        <span className="label">Checks</span>
+        <span className="label">
+          Checks{ev.runs && ev.runs.length > 1 ? ` · run ${ev.representativeRun ?? "—"} of ${ev.runs.length}` : ""}
+        </span>
         <span className="label mono">
           {ev.checks.filter((c) => c.pass).length}/{ev.checks.length} pass
         </span>
@@ -124,7 +234,23 @@ export function FactsList({ ev }: { ev: EvidenceFile }) {
     ["Postgres", ev.environment.postgresVersion ?? "17"],
     ["Dataset", `${fmtBytes(ev.fixture.dbSizeBytes)} · ${fmtNum(ev.fixture.accounts)} accounts · ${fmtNum(ev.fixture.transfers)} transfers · ${fmtNum(ev.fixture.events)} events`],
     ["Load", `${ev.load.concurrency} writers · ${fmtNum(ev.load.committed)} committed · ${fmtNum(ev.load.failed)} failed · p50 ${ev.load.p50Ms ?? "—"} ms · p95 ${ev.load.p95Ms ?? "—"} ms`],
-    ["Fork steps", `capture ${ev.timings.captureMs} ms · copy ${ev.timings.copyMs} ms · start ${ev.timings.createMs} ms · first SQL ${ev.timings.readyMs} ms`],
+    ["Fork steps", `capture ${ev.timings.captureMs} ms · copy ${ev.timings.copyMs} ms · start ${ev.timings.createMs} ms · first SQL ${ev.timings.readyMs} ms${ev.clickToWritableMs !== undefined ? ` · click→writable ${ev.clickToWritableMs} ms` : ""}`],
+    ...(ev.load.phases
+      ? [
+          [
+            "Load phases (headline)",
+            `before ${ev.load.phases.before.committed} committed · during ${ev.load.phases.during.committed} · after ${ev.load.phases.after.committed} · failed during+after ${ev.load.phases.during.failed + ev.load.phases.after.failed} · longest gap during ${ev.load.phases.during.maxGapMs ?? "—"} ms · all failures ${ev.load.failures?.length ?? 0}`,
+          ] as [string, string],
+        ]
+      : []),
+    ...(ev.directSdkControl
+      ? [
+          [
+            "Direct SDK control",
+            `median ${ev.directSdkControl.medianMs ?? "—"} ms · min ${ev.directSdkControl.minMs ?? "—"} ms · max ${ev.directSdkControl.maxMs ?? "—"} ms · ${ev.directSdkControl.failedRuns} failed · informational only`,
+          ] as [string, string],
+        ]
+      : []),
     ["Continuity reference", ev.continuity ? `parent before ${ev.continuity.parentStartBefore} · after ${ev.continuity.parentStartAfter} · branch ${ev.continuity.branchStart} · ${ev.continuity.passed ? "identical" : "MISMATCH"}` : `postmaster start ${ev.postmasterStart} (no capture reference recorded)`],
     ["Run", `${ev.runId} · finished ${ev.finishedAt} · commit ${ev.commit}`],
     [
