@@ -64,6 +64,16 @@ CREATE TABLE IF NOT EXISTS sql_runs (
   error TEXT
 );
 CREATE INDEX IF NOT EXISTS sql_runs_machine_idx ON sql_runs(machine_id, id);
+
+CREATE TABLE IF NOT EXISTS pending_releases (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL,
+  resource_id TEXT NOT NULL,
+  reason TEXT,
+  last_error TEXT,
+  created_at TEXT NOT NULL,
+  UNIQUE(kind, resource_id)
+);
 `;
 
 const MACHINE_COLUMNS: Array<[string, string]> = [

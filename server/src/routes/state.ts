@@ -104,12 +104,15 @@ export function registerStateRoutes(app: FastifyInstance, deps: AppDeps): void {
       writerPort > 0 && writerHost && password
         ? `postgres://${encodeURIComponent(config.pgUser)}:${encodeURIComponent(password)}@${writerHost}:${writerPort}/${encodeURIComponent(config.pgDb)}`
         : undefined;
+    const pendingReleases = state.listPendingReleases();
     const body: StateResponse = {
       writerId,
       writerDsn,
       writerEndpoint: writerPort > 0 && writerHost ? { host: writerHost, port: writerPort } : undefined,
       writerBlocked: state.getSetting("writer_blocked") ?? null,
       writerVerifiedAt: state.getSetting("writer_verified_at"),
+      pendingReleases,
+      pendingReleaseCount: pendingReleases.length,
       machines,
       events: state.listEvents({ limit: 50 }),
       cluster: await clusterInfo(),

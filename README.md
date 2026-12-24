@@ -161,7 +161,7 @@ pnpm deciding-test    # live deciding test; updates evidence/latest.json and EVI
 | Timing vs baseline | **Real, one run each** | `readyMs` 3077 vs `baselineMs` 16974 (5.5×); see caveats in `EVIDENCE.md` |
 | virtax resource IDs | **Real, captured before cleanup** | `evidence/virtax-2026-12-24t00-15-35z.txt` (point, disks, machine, ports, network outputs); branches are deleted after the run, so IDs are historical — re-run to observe new live resources with `vx` |
 | Lifecycle (hibernate/wake/promote/reset/delete) | **Real** | Browser E2E on the cluster (T14/T17 notes); API + orchestration tests |
-| Controller API, state machine, validation | **Real** | `pnpm test` (75 tests; fake `VirtaxOps` for deterministic failure paths) |
+| Controller API, state machine, validation | **Real** | `pnpm test` (83 tests; fake `VirtaxOps` for deterministic failure paths) |
 | Fixture data | **Synthetic** (not user data) | `fixtures/schema.sql`, `fixtures/seed.sql`; ledger invariant checked |
 | Load generator | **Real Postgres writes**, with `synchronous_commit=off` on the fixture primary | `server/src/services/load.ts`; caveat recorded in evidence |
 | Static showcase / README evidence snapshot | **Recorded snapshot**, not a live app | `showcase/` generated from `evidence/latest.json` (Wave 3), labelled as such |

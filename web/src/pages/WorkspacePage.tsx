@@ -103,7 +103,13 @@ export function WorkspacePage({ state, error, refresh }: PageProps) {
     try {
       const res = await api.reconcile();
       refresh();
-      showToast(res.writerOk ? `Reconcile: writer verified${res.writerBlocked ? "" : ""}` : `Reconcile: writer still blocked — ${res.writerBlocked ?? "see banner"}`, res.writerOk ? "info" : "fail");
+      const pending = res.pendingReleases ?? 0;
+      const parts: string[] = [];
+      if (res.writerOk === false) parts.push(`writer still blocked — ${res.writerBlocked ?? "see banner"}`);
+      else parts.push("writer verified");
+      if (pending > 0) parts.push(`${pending} release(s) still pending`);
+      else if (res.released) parts.push(`${res.released} pending release(s) cleared`);
+      showToast(`Reconcile: ${parts.join(" · ")}`, res.writerOk === false || pending > 0 ? "fail" : "info");
     } catch (e) {
       showToast(errorMessage(e), "fail");
     } finally {
@@ -170,6 +176,24 @@ export function WorkspacePage({ state, error, refresh }: PageProps) {
         forkBusy={forking}
       />
       <section className="stage">
+        {(state.pendingReleaseCount ?? 0) > 0 && (
+          <div className="pending-releases" role="status">
+            <div>
+              <span className="label">Cleanup pending · {state.pendingReleaseCount} resource(s)</span>
+              <p className="mono">
+                {state.pendingReleases
+                  .slice(0, 3)
+                  .map((r) => `${r.kind} ${r.resourceId}${r.lastError ? ` (${r.lastError})` : ""}`)
+                  .join(" · ")}
+                {state.pendingReleaseCount > 3 ? ` · +${state.pendingReleaseCount - 3} more` : ""}
+              </p>
+              <p className="pending-releases__hint">Some cluster resources could not be released. Reconcile retries them; the banner stays until none remain.</p>
+            </div>
+            <button type="button" className="btn btn--ghost btn--sm" onClick={() => void handleReconcile()} disabled={reconciling || state.busy}>
+              {reconciling ? "Retrying…" : "Retry cleanup"}
+            </button>
+          </div>
+        )}
         {state.writerBlocked && (
           <div className="writer-blocked" role="alert">
             <div>

@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import type { MachineRecord, State } from "../state.ts";
+import type { MachineRecord, PendingReleaseRecord, ReleaseKind, State } from "../state.ts";
 import type { Config } from "../config.ts";
 import { OffshootError } from "../errors.ts";
 import {
@@ -72,16 +72,120 @@ function assertBranchNotWriter(state: State, m: MachineRecord, action: string): 
   if (m.isWriter || writerIdOf(state) === m.id) throw new OffshootError("writer-protected", `the writer cannot ${action}`, 409);
 }
 
+function isMissingReleaseError(e: unknown): boolean {
+  if (e instanceof OffshootError) {
+    if ((e.detail as { failureClass?: string } | undefined)?.failureClass === "missing") return true;
+    if (/^(no-such|missing)/.test(e.code)) return true;
+  }
+  const message = e instanceof Error ? e.message : String(e);
+  const code = (e as { code?: string } | null)?.code;
+  if (code === "404" || code === "ENOENT") return true;
+  return /no[- ]such|not found|does not exist|missing/i.test(message);
+}
+
+/** Releases one resource; missing counts as success, any other failure is journaled and returns false. */
+export async function releaseResource(
+  ops: VirtaxOps,
+  state: State,
+  kind: ReleaseKind,
+  id: string,
+  reason: string,
+): Promise<boolean> {
+  try {
+    if (kind === "machine") await ops.removeMachine(id);
+    else if (kind === "port") await ops.releasePort(id);
+    else if (kind === "disk") await ops.removeDisk(id);
+    else if (kind === "point") await ops.removePoint(id);
+    state.removePendingRelease(kind, id);
+    return true;
+  } catch (e) {
+    if (isMissingReleaseError(e)) {
+      state.removePendingRelease(kind, id);
+      return true;
+    }
+    const message = (e as Error)?.message ?? String(e);
+    state.upsertPendingRelease({ kind, resourceId: id, reason, lastError: message });
+    return false;
+  }
+}
+
+type ResourceRow = Pick<MachineRecord, "machineId" | "portId" | "bootDiskId" | "dataDiskId" | "originPointId">;
+
+function resourcesOf(row: ResourceRow, includeOriginPoint: boolean): Array<{ kind: ReleaseKind; id: string }> {
+  const out: Array<{ kind: ReleaseKind; id: string }> = [];
+  if (row.machineId) out.push({ kind: "machine", id: row.machineId });
+  if (row.portId) out.push({ kind: "port", id: row.portId });
+  if (row.bootDiskId) out.push({ kind: "disk", id: row.bootDiskId });
+  if (row.dataDiskId) out.push({ kind: "disk", id: row.dataDiskId });
+  if (includeOriginPoint && row.originPointId) out.push({ kind: "point", id: row.originPointId });
+  return out;
+}
+
+/** Releases all resources of a row in order; keeps going on failure, journals every failure, and reports what is still pending. */
 async function releaseResources(
   ops: VirtaxOps,
-  row: Pick<MachineRecord, "machineId" | "portId" | "bootDiskId" | "dataDiskId" | "originPointId">,
-  options: { removeOriginPoint: boolean },
-): Promise<void> {
-  if (row.machineId) await ops.removeMachine(row.machineId).catch(() => {});
-  if (row.portId) await ops.releasePort(row.portId).catch(() => {});
-  if (row.bootDiskId) await ops.removeDisk(row.bootDiskId).catch(() => {});
-  if (row.dataDiskId) await ops.removeDisk(row.dataDiskId).catch(() => {});
-  if (options.removeOriginPoint && row.originPointId) await ops.removePoint(row.originPointId).catch(() => {});
+  state: State,
+  row: ResourceRow,
+  options: { removeOriginPoint: boolean; reason: string },
+): Promise<{ ok: boolean; failed: PendingReleaseRecord[] }> {
+  const failed: PendingReleaseRecord[] = [];
+  for (const res of resourcesOf(row, options.removeOriginPoint)) {
+    const ok = await releaseResource(ops, state, res.kind, res.id, options.reason);
+    if (!ok) {
+      const pending = state.getPendingRelease(res.kind, res.id);
+      if (pending) failed.push(pending);
+    }
+  }
+  return { ok: failed.length === 0, failed };
+}
+
+interface Inventory {
+  machines: Set<string>;
+  ports: Set<string>;
+  disks: Set<string>;
+  points: Set<string>;
+}
+
+function inventoryHas(inv: Inventory, kind: ReleaseKind, id: string): boolean {
+  if (kind === "machine") return inv.machines.has(id);
+  if (kind === "port") return inv.ports.has(id);
+  if (kind === "disk") return inv.disks.has(id);
+  return inv.points.has(id);
+}
+
+/** Retries journaled releases against live inventory; resources already gone are cleared as success. */
+export async function retryPendingReleases(
+  deps: Pick<ForkDeps, "ops" | "state">,
+  inventory?: Inventory,
+): Promise<{ released: number; pending: PendingReleaseRecord[] }> {
+  const { ops, state } = deps;
+  const pending = state.listPendingReleases();
+  if (pending.length === 0) return { released: 0, pending: [] };
+  let inv = inventory;
+  if (!inv) {
+    const [machines, ports, disks, points] = await Promise.all([ops.listMachines(), ops.listPorts(), ops.listDisks(), ops.listPoints()]);
+    inv = {
+      machines: new Set(machines.map((m) => m.id)),
+      ports: new Set(ports.map((p) => p.id)),
+      disks: new Set(disks.map((d) => d.id)),
+      points: new Set(points.map((p) => p.id)),
+    };
+  }
+  let released = 0;
+  for (const item of pending) {
+    if (!inventoryHas(inv, item.kind, item.resourceId)) {
+      state.removePendingRelease(item.kind, item.resourceId);
+      released++;
+      state.addEvent({ kind: "release.missing", data: { kind: item.kind, resourceId: item.resourceId } });
+      continue;
+    }
+    const ok = await releaseResource(ops, state, item.kind, item.resourceId, item.reason ?? "retry");
+    if (ok) {
+      released++;
+      state.addEvent({ kind: "release.retried", data: { kind: item.kind, resourceId: item.resourceId } });
+    }
+  }
+  return { released, pending: state.listPendingReleases() };
 }
 
 async function materializeFromPoint(
@@ -101,15 +205,22 @@ async function materializeFromPoint(
     throw new OffshootError("point-missing-disks", "captured point does not list both boot and data disks", 500);
   }
 
-  // instant COW copies of both frozen disks
+  // instant COW copies of both frozen disks; persist each handle as soon as it exists so failure cleanup can release it
   const copyStart = performance.now();
   state.addEvent({ machineId: id, kind: "fork.copy.started" });
-  const [bootCopy, dataCopy] = await Promise.all([
+  const [bootResult, dataResult] = await Promise.allSettled([
     ops.copyDisk(frozenBoot, `${name}-boot-${suffix}`),
     ops.copyDisk(frozenData, `${name}-data-${suffix}`),
   ]);
   timings.copyMs = elapsed(copyStart);
-  state.updateMachine(id, { bootDiskId: bootCopy.id, dataDiskId: dataCopy.id });
+  if (bootResult.status === "fulfilled") state.updateMachine(id, { bootDiskId: bootResult.value.id });
+  if (dataResult.status === "fulfilled") state.updateMachine(id, { dataDiskId: dataResult.value.id });
+  if (bootResult.status === "rejected" || dataResult.status === "rejected") {
+    const reason = bootResult.status === "rejected" ? bootResult.reason : (dataResult as PromiseRejectedResult).reason;
+    throw reason instanceof Error ? reason : new Error(String(reason));
+  }
+  const bootCopy = bootResult.value;
+  const dataCopy = dataResult.value;
   state.addEvent({ machineId: id, kind: "fork.copy.done", data: { ms: timings.copyMs } });
 
   // create the machine from the point on the isolated branch network, allocate a port, wait for it to run
@@ -271,7 +382,10 @@ export async function forkBranch(deps: ForkDeps, options: ForkOptions = {}): Pro
     state.updateMachine(id, { status: "failed", error: `${err.code}: ${err.message}`.slice(0, 1000), timings });
     state.addEvent({ machineId: id, kind: "fork.failed", data: { code: err.code, message: err.message } });
     const row = state.getMachine(id);
-    if (row) await releaseResources(ops, row, { removeOriginPoint: true });
+    if (row) {
+      const rel = await releaseResources(ops, state, row, { removeOriginPoint: true, reason: "fork-failed" });
+      if (!rel.ok) state.addEvent({ machineId: id, kind: "fork.cleanup.pending", data: { failed: rel.failed } });
+    }
     throw err;
   }
 }
@@ -446,7 +560,7 @@ export async function promoteBranch(deps: ForkDeps, id: string): Promise<Promote
   } catch (e) {
     const err = asOffshootError(e);
     if (!attempted) {
-      if (freshPort) await ops.releasePort(freshPort.id).catch(() => {});
+      if (freshPort) await releaseResource(ops, state, "port", freshPort.id, "promote-rollback");
       state.updateMachine(target.id, { status: "running", error: `${err.code}: ${err.message}`.slice(0, 1000) });
       state.addEvent({ machineId: target.id, kind: "promote.failed", data: { code: err.code, message: err.message, rolledBack: true } });
       throw err;
@@ -477,7 +591,7 @@ export async function promoteBranch(deps: ForkDeps, id: string): Promise<Promote
       throw new OffshootError("writer-blocked", `Writer state is blocked: ${reason}. Run reconcile.`, 409);
     }
 
-    if (freshPort) await ops.releasePort(freshPort.id).catch(() => {});
+    if (freshPort) await releaseResource(ops, state, "port", freshPort.id, "promote-rollback");
     state.deleteSetting("promote_intent");
     state.updateMachine(target.id, { status: "running", error: `${err.code}: ${err.message}`.slice(0, 1000) });
     state.addEvent({ machineId: target.id, kind: "promote.failed", data: { code: err.code, message: err.message, rolledBack: true } });
@@ -500,7 +614,8 @@ export async function promoteBranch(deps: ForkDeps, id: string): Promise<Promote
     data: { writerId: target.id, previousWriterId: oldWriter.id, writerPortId, oldWriterPort: freshPort!.port },
   });
   if (previousOwnPortId && previousOwnPortId !== writerPortId) {
-    await ops.releasePort(previousOwnPortId).catch(() => {});
+    const released = await releaseResource(ops, state, "port", previousOwnPortId, "promote-old-own-port");
+    if (!released) state.addEvent({ machineId: target.id, kind: "promote.old-port-release-pending", data: { portId: previousOwnPortId } });
   }
   return { machine: updatedTarget, writerId: target.id, previousWriter: updatedOld };
 }
@@ -522,13 +637,33 @@ export function assertResettable(state: State, id: string): MachineRecord {
 export async function resetBranch(deps: ForkDeps, id: string): Promise<MachineRecord> {
   const { ops, state } = deps;
   assertStateNotBlocked(state);
-  let m = assertResettable(state, id);
+  const m = assertResettable(state, id);
   const originPointId = m.originPointId!;
 
-  state.addEvent({ machineId: id, kind: "branch.reset.started", data: { originPointId } });
+  // Preflight the origin point before touching the running branch: a missing or unready point leaves it usable.
+  let point: VxPoint;
   try {
-    await releaseResources(ops, m, { removeOriginPoint: false });
-    m = state.updateMachine(id, {
+    point = await ops.getPoint(originPointId);
+  } catch (e) {
+    state.addEvent({ machineId: id, kind: "branch.reset.failed", data: { code: "origin-point-missing", message: (e as Error).message } });
+    throw new OffshootError("origin-point-missing", `origin point ${originPointId} is not available: ${(e as Error).message}`, 409);
+  }
+  if (!point.ready) {
+    state.addEvent({ machineId: id, kind: "branch.reset.failed", data: { code: "point-not-ready", message: `origin point ${point.id} is not ready` } });
+    throw new OffshootError("point-not-ready", `origin point ${point.id} is not ready`, 409);
+  }
+
+  state.addEvent({ machineId: id, kind: "branch.reset.started", data: { originPointId } });
+  const release = await releaseResources(ops, state, m, { removeOriginPoint: false, reason: "reset" });
+  if (!release.ok) {
+    const message = `reset-release-pending: ${release.failed.length} pending release(s)`;
+    state.updateMachine(id, { status: "failed", error: message });
+    state.addEvent({ machineId: id, kind: "branch.reset.failed", data: { code: "reset-release-pending", failed: release.failed } });
+    throw new OffshootError("reset-release-pending", `could not release the branch's old resources (${release.failed.length} pending); cleanup is queued`, 502);
+  }
+
+  try {
+    state.updateMachine(id, {
       status: "creating",
       machineId: null,
       bootDiskId: null,
@@ -542,10 +677,8 @@ export async function resetBranch(deps: ForkDeps, id: string): Promise<MachineRe
       readyAt: null,
       hibernatedAt: null,
       witnessBranchToken: null,
-    })!;
+    });
 
-    const point = await ops.getPoint(originPointId);
-    if (!point.ready) throw new OffshootError("point-not-ready", `origin point ${point.id} is not ready`, 409);
     const started = performance.now();
     const timings: Timings = { captureMs: 0 };
     const updated = await materializeFromPoint(deps, id, point, timings, started);
@@ -555,7 +688,10 @@ export async function resetBranch(deps: ForkDeps, id: string): Promise<MachineRe
     const err = asOffshootError(e);
     const row = state.updateMachine(id, { status: "failed", error: `${err.code}: ${err.message}`.slice(0, 1000) });
     state.addEvent({ machineId: id, kind: "branch.reset.failed", data: { code: err.code, message: err.message } });
-    if (row) await releaseResources(ops, row, { removeOriginPoint: false });
+    if (row) {
+      const rel = await releaseResources(ops, state, row, { removeOriginPoint: false, reason: "reset-failed" });
+      if (!rel.ok) state.addEvent({ machineId: id, kind: "reset.cleanup.pending", data: { failed: rel.failed } });
+    }
     throw err;
   }
 }
@@ -574,16 +710,15 @@ export async function deleteBranch(deps: ForkDeps, id: string): Promise<void> {
   }
   state.updateMachine(id, { status: "deleting" });
   state.addEvent({ machineId: id, kind: "branch.delete.started" });
-  try {
-    await releaseResources(ops, m, { removeOriginPoint: true });
-    state.deleteMachine(id);
-    state.addEvent({ machineId: id, kind: "branch.deleted" });
-  } catch (e) {
-    const err = asOffshootError(e);
-    state.updateMachine(id, { status: "failed", error: `${err.code}: ${err.message}`.slice(0, 1000) });
-    state.addEvent({ machineId: id, kind: "branch.delete.failed", data: { code: err.code, message: err.message } });
-    throw err;
+  const rel = await releaseResources(ops, state, m, { removeOriginPoint: true, reason: "delete" });
+  if (!rel.ok) {
+    const message = `delete-incomplete: ${rel.failed.length} pending release(s)`;
+    state.updateMachine(id, { status: "failed", error: message });
+    state.addEvent({ machineId: id, kind: "branch.delete.failed", data: { code: "delete-incomplete", failed: rel.failed } });
+    throw new OffshootError("delete-incomplete", `could not release ${rel.failed.length} resource(s); the row was kept so cleanup can be retried`, 502);
   }
+  state.deleteMachine(id);
+  state.addEvent({ machineId: id, kind: "branch.deleted" });
 }
 
 export interface ReconcileResult {
@@ -591,6 +726,8 @@ export interface ReconcileResult {
   markedFailed: number;
   writerOk: boolean;
   writerBlocked?: string;
+  released: number;
+  pendingReleases: number;
 }
 
 interface PromoteIntent {
@@ -677,9 +814,20 @@ export async function verifyWriter(deps: Pick<ForkDeps, "ops" | "state">): Promi
 
 export async function reconcile(deps: Pick<ForkDeps, "ops" | "state">): Promise<ReconcileResult> {
   const { ops, state } = deps;
-  const [machines, ports] = await Promise.all([ops.listMachines(), ops.listPorts()]);
+  const [machines, ports, disks, points] = await Promise.all([
+    ops.listMachines(),
+    ops.listPorts(),
+    ops.listDisks(),
+    ops.listPoints(),
+  ]);
   const machineById = new Map(machines.map((m) => [m.id, m]));
   const portById = new Map(ports.map((p) => [p.id, p]));
+  const inventory: Inventory = {
+    machines: new Set(machines.map((m) => m.id)),
+    ports: new Set(ports.map((p) => p.id)),
+    disks: new Set(disks.map((d) => d.id)),
+    points: new Set(points.map((p) => p.id)),
+  };
   let checked = 0;
   let markedFailed = 0;
   for (const row of state.listMachines()) {
@@ -705,6 +853,31 @@ export async function reconcile(deps: Pick<ForkDeps, "ops" | "state">): Promise<
       state.updateMachine(row.id, { status: "running" });
     }
   }
+
+  // Retry journaled releases against live inventory, then finish interrupted deletes whose pending work is gone.
+  const retry = await retryPendingReleases({ ops, state }, inventory);
+  for (const row of state.listMachines()) {
+    if (row.status === "deleting") {
+      const rel = await releaseResources(ops, state, row, { removeOriginPoint: true, reason: "reconcile-delete" });
+      if (rel.ok) {
+        state.deleteMachine(row.id);
+        state.addEvent({ machineId: row.id, kind: "branch.deleted", data: { reconciled: true } });
+      } else {
+        state.updateMachine(row.id, { status: "failed", error: `delete-incomplete: ${rel.failed.length} pending release(s)` });
+        state.addEvent({ machineId: row.id, kind: "branch.delete.failed", data: { code: "delete-incomplete", failed: rel.failed } });
+      }
+      continue;
+    }
+    if (row.status === "failed" && (row.error ?? "").startsWith("delete-incomplete")) {
+      const keys = new Set(resourcesOf(row, true).map((r) => `${r.kind}:${r.id}`));
+      const remaining = state.listPendingReleases().filter((p) => keys.has(`${p.kind}:${p.resourceId}`));
+      if (remaining.length === 0) {
+        state.deleteMachine(row.id);
+        state.addEvent({ machineId: row.id, kind: "branch.deleted", data: { reconciled: true } });
+      }
+    }
+  }
+
   let writer: { ok: boolean; blocked?: string };
   try {
     writer = await verifyWriter({ ops, state });
@@ -713,7 +886,14 @@ export async function reconcile(deps: Pick<ForkDeps, "ops" | "state">): Promise<
     blockWriter(state, reason, writerIdOf(state) ?? null);
     writer = { ok: false, blocked: reason };
   }
-  return { checked, markedFailed, writerOk: writer.ok, writerBlocked: writer.blocked };
+  return {
+    checked,
+    markedFailed,
+    writerOk: writer.ok,
+    writerBlocked: writer.blocked,
+    released: retry.released,
+    pendingReleases: state.listPendingReleases().length,
+  };
 }
 
 export async function runChecks(deps: ForkDeps, id: string): Promise<ChecksResponse> {

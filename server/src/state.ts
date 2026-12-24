@@ -69,6 +69,17 @@ export interface EventRecord {
   data: unknown;
 }
 
+export type ReleaseKind = "machine" | "port" | "disk" | "point";
+
+export interface PendingReleaseRecord {
+  id: number;
+  kind: ReleaseKind;
+  resourceId: string;
+  reason: string | null;
+  lastError: string | null;
+  createdAt: string;
+}
+
 export interface SqlRunRecord {
   id: number;
   machineId: string;
@@ -335,6 +346,49 @@ export class State {
         };
       })
       .reverse();
+  }
+
+  listPendingReleases(): PendingReleaseRecord[] {
+    const rows = this.db.prepare("SELECT * FROM pending_releases ORDER BY id ASC").all() as Row[];
+    return rows.map((row) => ({
+      id: Number(row.id),
+      kind: String(row.kind) as ReleaseKind,
+      resourceId: String(row.resource_id),
+      reason: row.reason === null || row.reason === undefined ? null : String(row.reason),
+      lastError: row.last_error === null || row.last_error === undefined ? null : String(row.last_error),
+      createdAt: String(row.created_at),
+    }));
+  }
+
+  getPendingRelease(kind: ReleaseKind, resourceId: string): PendingReleaseRecord | undefined {
+    const row = this.db.prepare("SELECT * FROM pending_releases WHERE kind = ? AND resource_id = ?").get(kind, resourceId) as Row | undefined;
+    return row ? this.toPendingRelease(row) : undefined;
+  }
+
+  private toPendingRelease(row: Row): PendingReleaseRecord {
+    return {
+      id: Number(row.id),
+      kind: String(row.kind) as ReleaseKind,
+      resourceId: String(row.resource_id),
+      reason: row.reason === null || row.reason === undefined ? null : String(row.reason),
+      lastError: row.last_error === null || row.last_error === undefined ? null : String(row.last_error),
+      createdAt: String(row.created_at),
+    };
+  }
+
+  upsertPendingRelease(input: { kind: ReleaseKind; resourceId: string; reason?: string | null; lastError: string }): void {
+    const at = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO pending_releases(kind, resource_id, reason, last_error, created_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(kind, resource_id) DO UPDATE SET reason = excluded.reason, last_error = excluded.last_error`,
+      )
+      .run(input.kind, input.resourceId, input.reason ?? null, input.lastError, at);
+  }
+
+  removePendingRelease(kind: ReleaseKind, resourceId: string): void {
+    this.db.prepare("DELETE FROM pending_releases WHERE kind = ? AND resource_id = ?").run(kind, resourceId);
   }
 
   addSqlRun(input: { machineId: string; sql: string; durationMs: number | null; rowCount: number | null; ok: boolean; error?: string | null }): SqlRunRecord {

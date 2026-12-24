@@ -61,7 +61,10 @@ export const api = {
   reset: (id: string) => request<{ id: string }>(`/api/machines/${encodeURIComponent(id)}/reset`, { method: "POST" }),
   remove: (id: string) => request<void>(`/api/machines/${encodeURIComponent(id)}`, { method: "DELETE" }),
   reconcile: () =>
-    request<{ checked: number; markedFailed: number; writerOk?: boolean; writerBlocked?: string }>("/api/reconcile", { method: "POST" }),
+    request<{ checked: number; markedFailed: number; writerOk?: boolean; writerBlocked?: string; released?: number; pendingReleases?: number }>(
+      "/api/reconcile",
+      { method: "POST" },
+    ),
   evidenceLatest: () => request<EvidenceFile>("/api/evidence/latest"),
   evidenceRun: (runId: string) => request<EvidenceFile>(`/api/evidence/${encodeURIComponent(runId)}`),
 };

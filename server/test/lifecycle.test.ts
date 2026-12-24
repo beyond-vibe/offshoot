@@ -595,3 +595,163 @@ describe("divergence witness protocol (P1.1)", () => {
     expect(branchTokenInserts.map((i) => i.token)).toEqual([oldToken, row.witnessBranchToken]);
   });
 });
+
+
+describe("resource journal, reset preflight and pending-release retry (P1.2)", () => {
+  it("releases the successful copy when the other copy fails, leaving no orphan", async () => {
+    const { state, ops, deps } = await primed();
+    let copies = 0;
+    const origCopy = ops.copyDisk.bind(ops);
+    ops.copyDisk = async (diskId, name) => {
+      copies++;
+      if (copies === 2) throw new Error("second copy denied");
+      return origCopy(diskId, name);
+    };
+    const disksBefore = ops.disks.size;
+    await expect(forkBranch(deps, { id: "b-r001" })).rejects.toThrow(/second copy denied/);
+    const row = state.getMachine("b-r001")!;
+    expect(row.status).toBe("failed");
+    expect(row.bootDiskId).toBeTruthy();
+    expect(ops.disks.has(row.bootDiskId!)).toBe(false);
+    expect(ops.disks.size).toBe(disksBefore);
+    expect(ops.points.size).toBe(0);
+    expect(state.listPendingReleases()).toHaveLength(0);
+    expect(state.listEvents({ machineId: "b-r001" }).map((e) => e.kind)).toContain("fork.failed");
+  });
+
+  it("keeps the row and journals a denied port release, then reconcile retries and deletes it", async () => {
+    const { state, ops, deps } = await primed();
+    const b = await forkBranch(deps, { id: "b-r002" });
+    const portId = b.portId!;
+    ops.failOn.push({ when: "releasePort:" + portId, error: new Error("port release denied"), once: true });
+    await expect(deleteBranch(deps, "b-r002")).rejects.toMatchObject({ code: "delete-incomplete" });
+    const row = state.getMachine("b-r002")!;
+    expect(row).toBeDefined();
+    expect(row.status).toBe("failed");
+    expect(row.error).toContain("delete-incomplete: 1 pending release");
+    const pending = state.listPendingReleases();
+    expect(pending).toHaveLength(1);
+    expect(pending[0]).toMatchObject({ kind: "port", resourceId: portId, reason: "delete" });
+    expect(pending[0]?.lastError).toContain("port release denied");
+    // the other resources were still released
+    expect(ops.machines.has(b.machineId!)).toBe(false);
+    expect(ops.disks.has(b.bootDiskId!)).toBe(false);
+    expect(ops.points.has(b.originPointId!)).toBe(false);
+    expect(ops.ports.has(portId)).toBe(true);
+
+    const rec = await reconcile(deps);
+    expect(rec.released).toBe(1);
+    expect(rec.pendingReleases).toBe(0);
+    expect(state.getMachine("b-r002")).toBeUndefined();
+    expect(ops.ports.has(portId)).toBe(false);
+    expect(state.listPendingReleases()).toHaveLength(0);
+  });
+
+  it("clears a pending release whose resource is already gone from live inventory", async () => {
+    const { state, ops, deps } = await primed();
+    const b = await forkBranch(deps, { id: "b-r003" });
+    ops.failOn.push({ when: "releasePort:" + b.portId!, error: new Error("port release denied"), once: true });
+    await expect(deleteBranch(deps, "b-r003")).rejects.toMatchObject({ code: "delete-incomplete" });
+    ops.ports.delete(b.portId!); // removed outside Offshoot
+    const rec = await reconcile(deps);
+    expect(rec.released).toBe(1);
+    expect(rec.pendingReleases).toBe(0);
+    expect(state.getMachine("b-r003")).toBeUndefined();
+    expect(state.listEvents({ limit: 500 }).map((e) => e.kind)).toContain("release.missing");
+  });
+
+  it("validates the origin point before touching a running branch on reset", async () => {
+    const { state, ops, deps } = await primed();
+    const b = await forkBranch(deps, { id: "b-r004" });
+    const origGetPoint = ops.getPoint.bind(ops);
+    ops.getPoint = async () => {
+      throw new Error("no such point pnt_missing");
+    };
+    await expect(resetBranch(deps, "b-r004")).rejects.toMatchObject({ code: "origin-point-missing" });
+    ops.getPoint = origGetPoint;
+    expect(state.getMachine("b-r004")?.status).toBe("running");
+    expect(state.getMachine("b-r004")?.machineId).toBe(b.machineId);
+    expect(ops.machines.has(b.machineId!)).toBe(true);
+    expect(ops.ports.has(b.portId!)).toBe(true);
+    expect(ops.calls.some((c) => c.startsWith("removeMachine"))).toBe(false);
+    expect(state.listEvents({ machineId: "b-r004" }).map((e) => e.kind)).not.toContain("branch.reset.started");
+
+    ops.points.get(b.originPointId!)!.ready = false;
+    await expect(resetBranch(deps, "b-r004")).rejects.toMatchObject({ code: "point-not-ready" });
+    expect(state.getMachine("b-r004")?.status).toBe("running");
+    expect(ops.machines.has(b.machineId!)).toBe(true);
+
+    ops.points.get(b.originPointId!)!.ready = true;
+    const again = await resetBranch(deps, "b-r004");
+    expect(again.status).toBe("running");
+    expect(again.machineId).not.toBe(b.machineId);
+  });
+
+  it("marks reset failed with reset-release-pending when a release is denied, and can reset after recovery", async () => {
+    const { state, ops, deps } = await primed();
+    const b = await forkBranch(deps, { id: "b-r005" });
+    ops.failOn.push({ when: "releasePort:" + b.portId!, error: new Error("reset denied"), once: true });
+    await expect(resetBranch(deps, "b-r005")).rejects.toMatchObject({ code: "reset-release-pending" });
+    const row = state.getMachine("b-r005")!;
+    expect(row.status).toBe("failed");
+    expect(row.error).toContain("reset-release-pending");
+    expect(row.machineId).toBe(b.machineId);
+    expect(state.listPendingReleases()).toHaveLength(1);
+    expect(state.listPendingReleases()[0]).toMatchObject({ kind: "port", resourceId: b.portId, reason: "reset" });
+    expect(ops.machines.size).toBe(1); // no new machine was materialized on top
+    expect(state.listMachines()).toHaveLength(2); // primary + failed branch row
+
+    const rec = await reconcile(deps);
+    expect(rec.pendingReleases).toBe(0);
+    expect(rec.released).toBe(1);
+    expect(state.getMachine("b-r005")?.status).toBe("failed");
+    expect(state.getMachine("b-r005")?.error).toContain("reset-release-pending");
+
+    const reset = await resetBranch(deps, "b-r005");
+    expect(reset.status).toBe("running");
+    expect(reset.machineId).not.toBe(b.machineId);
+    expect(ops.machines.size).toBe(2);
+  });
+
+  it("reconcile finishes a delete interrupted after the row was marked deleting", async () => {
+    const { state, ops, deps } = await primed();
+    const b = await forkBranch(deps, { id: "b-r006" });
+    state.updateMachine("b-r006", { status: "deleting" });
+    state.addEvent({ machineId: "b-r006", kind: "branch.delete.started" });
+    const rec = await reconcile(deps);
+    expect(rec.pendingReleases).toBe(0);
+    expect(state.getMachine("b-r006")).toBeUndefined();
+    expect(ops.machines.has(b.machineId!)).toBe(false);
+    expect(ops.ports.has(b.portId!)).toBe(false);
+    expect(ops.disks.has(b.bootDiskId!)).toBe(false);
+    expect(ops.points.has(b.originPointId!)).toBe(false);
+    expect(state.listEvents({ machineId: "b-r006" }).map((e) => e.kind)).toContain("branch.deleted");
+  });
+
+  it("persists pending releases across a restart and reconcile clears them and deletes the row", async () => {
+    const root = mkdtempSync(join(tmpdir(), "offshoot-journal-"));
+    const config = loadConfig({ OFFSHOOT_DATA_DIR: ".offshoot" }, root);
+    const dbPath = join(root, "state.sqlite");
+    let state = new State(openDb(dbPath));
+    const ops = new FakeOps();
+    const sql: SqlOps = fakeSql({}, ops);
+    let deps: { ops: FakeOps; state: State; config: ReturnType<typeof loadConfig>; sql: SqlOps } = { ops, state, config, sql };
+    await provisionPrimary(deps);
+    state.setSetting("expected_total", "1000000");
+    state.setSetting("seed_max_transfer_id", "10");
+    const b = await forkBranch(deps, { id: "b-r007" });
+    ops.failOn.push({ when: "releasePort:" + b.portId!, error: new Error("denied before restart"), once: true });
+    await expect(deleteBranch(deps, "b-r007")).rejects.toMatchObject({ code: "delete-incomplete" });
+    state.close();
+
+    state = new State(openDb(dbPath));
+    deps = { ops, state, config, sql };
+    expect(state.listPendingReleases()).toHaveLength(1);
+    const rec = await reconcile(deps);
+    expect(rec.released).toBe(1);
+    expect(rec.pendingReleases).toBe(0);
+    expect(state.getMachine("b-r007")).toBeUndefined();
+    expect(ops.ports.has(b.portId!)).toBe(false);
+    state.close();
+  });
+});

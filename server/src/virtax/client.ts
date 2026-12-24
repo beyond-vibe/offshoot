@@ -106,6 +106,7 @@ export interface VirtaxOps {
   waitRunning(machineId: string, timeoutMs: number): Promise<VxMachine>;
   getMachine(machineId: string): Promise<VxMachine>;
   listMachines(): Promise<VxMachine[]>;
+  listDisks(): Promise<VxDisk[]>;
   capture(machineId: string, name: string): Promise<VxPoint>;
   copyDisk(diskId: string, name: string): Promise<VxDisk>;
   allocatePort(input: { range: string; machineId: string; net: string; port: number; name: string }): Promise<VxPort>;
@@ -292,6 +293,10 @@ export function createVirtaxOps(client: SdkClient): VirtaxOps {
         const p = await client.machine.capture(machineId as MachineId, { name, labels: LABELS }, { wait: true });
         return mapPoint(p);
       });
+    },
+
+    async listDisks() {
+      return wrap(async () => (await client.disk.list()).map((d) => ({ id: d.id, name: d.name, raw: d })));
     },
 
     async copyDisk(diskId, name) {

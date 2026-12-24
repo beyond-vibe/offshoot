@@ -104,6 +104,10 @@ export class FakeOps implements VirtaxOps {
     return [...this.machines.values()];
   }
 
+  async listDisks(): Promise<VxDisk[]> {
+    return [...this.disks.values()];
+  }
+
   async capture(machineId: string, name: string): Promise<VxPoint> {
     this.calls.push(`capture:${machineId}`);
     this.check("capture");
@@ -200,18 +204,24 @@ export class FakeOps implements VirtaxOps {
 
   async removeMachine(machineId: string): Promise<void> {
     this.calls.push(`removeMachine:${machineId}`);
+    this.check("removeMachine:" + machineId);
+    this.check("removeMachine");
     this.removed.push(machineId);
     this.machines.delete(machineId);
   }
 
   async removePoint(pointId: string): Promise<void> {
     this.calls.push(`removePoint:${pointId}`);
+    this.check("removePoint:" + pointId);
+    this.check("removePoint");
     this.points.delete(pointId);
     this.removed.push(pointId);
   }
 
   async removeDisk(diskId: string): Promise<void> {
     this.calls.push(`removeDisk:${diskId}`);
+    this.check("removeDisk:" + diskId);
+    this.check("removeDisk");
     this.disks.delete(diskId);
     this.removed.push(diskId);
   }

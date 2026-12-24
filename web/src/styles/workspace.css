@@ -1042,3 +1042,26 @@
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
+
+.pending-releases {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: var(--s-4);
+  padding: 12px 14px;
+  border: 1px solid var(--warn);
+  background: var(--warn-bg);
+}
+
+.pending-releases p {
+  margin-top: 4px;
+  color: var(--warn);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.pending-releases__hint {
+  color: var(--ink-2) !important;
+}

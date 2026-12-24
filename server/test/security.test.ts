@@ -296,3 +296,52 @@ describe("writer blocked fencing and console serialization (P0.2)", () => {
     expect(ok.statusCode).toBe(200);
   });
 });
+
+
+describe("pending release state and reconcile API (P1.2)", () => {
+  async function appWithPending() {
+    const root = mkdtempSync(join(tmpdir(), "offshoot-sec3-"));
+    const config = loadConfig({ OFFSHOOT_DATA_DIR: ".offshoot", OFFSHOOT_PUBLIC_HOST: "203.0.113.10" }, root);
+    const state = new State(openDb(":memory:"));
+    const ops = new FakeOps();
+    const sql = fakeSql({}, ops);
+    const mutex = new Mutex();
+    const deps = { config, state, ops, sql, mutex };
+    await provisionPrimary(deps);
+    state.setSetting("expected_total", "1000000");
+    state.setSetting("seeded", "1");
+    const app = buildApp({ ...deps, staticDir: null });
+    await app.ready();
+    return { app, state, ops, mutex, deps };
+  }
+
+  it("exposes pending releases in state and clears them through reconcile", async () => {
+    const { app, state, ops, deps } = await appWithPending();
+    const id = (await app.inject({ method: "POST", url: "/api/branches", payload: {} })).json().id;
+    for (let i = 0; i < 100; i++) {
+      if (!(await app.inject({ method: "GET", url: "/api/state" })).json().busy) break;
+      await sleep(10);
+    }
+    const branch = state.getMachine(id)!;
+    ops.failOn.push({ when: "releasePort:" + branch.portId!, error: new Error("port busy"), once: true });
+    const del = await app.inject({ method: "DELETE", url: `/api/machines/${id}` });
+    expect(del.statusCode).toBe(502);
+    expect(del.json().error.code).toBe("delete-incomplete");
+
+    const st = (await app.inject({ method: "GET", url: "/api/state" })).json();
+    expect(st.pendingReleaseCount).toBe(1);
+    expect(st.pendingReleases).toHaveLength(1);
+    expect(st.pendingReleases[0]).toMatchObject({ kind: "port", resourceId: branch.portId, reason: "delete" });
+    expect(st.pendingReleases[0].lastError).toContain("port busy");
+    expect(st.machines.find((m: { id: string }) => m.id === id)?.status).toBe("failed");
+
+    const rec = await app.inject({ method: "POST", url: "/api/reconcile" });
+    expect(rec.statusCode).toBe(200);
+    expect(rec.json()).toMatchObject({ pendingReleases: 0, released: 1, writerOk: true });
+    const after = (await app.inject({ method: "GET", url: "/api/state" })).json();
+    expect(after.pendingReleaseCount).toBe(0);
+    expect(after.pendingReleases).toEqual([]);
+    expect(after.machines.find((m: { id: string }) => m.id === id)).toBeUndefined();
+    expect(deps.state.listPendingReleases()).toEqual([]);
+  });
+});

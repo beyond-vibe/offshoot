@@ -116,6 +116,15 @@ export interface EventView {
   data: unknown;
 }
 
+export interface PendingReleaseView {
+  id: number;
+  kind: "machine" | "port" | "disk" | "point";
+  resourceId: string;
+  reason: string | null;
+  lastError: string | null;
+  createdAt: string;
+}
+
 export interface StateResponse {
   writerId: string | null;
   /** Canonical writer DSN from the stable writer port. Only the loopback operator UI receives this (see T22g for on-demand copy). */
@@ -123,6 +132,8 @@ export interface StateResponse {
   writerEndpoint?: { host: string; port: number };
   writerBlocked?: string | null;
   writerVerifiedAt?: string;
+  pendingReleases: PendingReleaseView[];
+  pendingReleaseCount: number;
   machines: MachineView[];
   events: EventView[];
   cluster: ClusterInfo;
