@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Offshoot — demo video (2:17)</title>
+<style>
+  :root { --paper:#f4f0e6; --paper2:#eae4d6; --ink:#141a17; --muted:#58635c; --line:#c9c2b0; --red:#c4402a; --green:#1e6b48; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--paper); color: var(--ink); font-family: "Helvetica Neue", Arial, sans-serif; line-height: 1.5; }
+  main { max-width: 1180px; margin: 0 auto; padding: 36px 24px 56px; }
+  .top { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; flex-wrap: wrap; border-bottom: 1px solid var(--line); padding-bottom: 14px; margin-bottom: 28px; }
+  .brand { font-weight: 800; letter-spacing: -0.02em; font-size: 20px; text-decoration: none; color: var(--ink); }
+  .brand span { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--red); margin-right: 8px; vertical-align: 1px; }
+  .top a.links { color: var(--muted); font-size: 14px; text-decoration: none; }
+  .top a.links:hover { color: var(--ink); text-decoration: underline; }
+  h1 { font-size: clamp(30px, 4.2vw, 52px); line-height: 1.05; letter-spacing: -0.035em; margin: 0 0 12px; max-width: 900px; }
+  .lede { font-size: 18px; color: var(--muted); max-width: 860px; margin: 0 0 22px; }
+  video { width: 100%; aspect-ratio: 16 / 9; display: block; background: #141a17; border: 1px solid var(--line); }
+  .meta { display: flex; flex-wrap: wrap; gap: 8px 22px; margin: 14px 0 22px; font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); }
+  .actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 26px; }
+  .actions a { display: inline-block; border: 1px solid var(--ink); background: var(--ink); color: var(--paper); padding: 9px 14px; font-size: 13px; text-decoration: none; }
+  .actions a.ghost { background: transparent; color: var(--ink); }
+  .note { font-size: 14px; color: var(--muted); max-width: 860px; border-left: 3px solid var(--red); padding-left: 14px; }
+  .note a, .lede a { color: var(--ink); }
+  footer { margin-top: 34px; border-top: 1px solid var(--line); padding-top: 14px; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <div class="top">
+    <a class="brand" href="../index.html"><span></span>Offshoot</a>
+    <a class="links" href="../index.html">Static showcase &nbsp;/&nbsp; GitHub repo &nbsp;&rarr;</a>
+  </div>
+  <h1>Fork a running Postgres in about two seconds.</h1>
+  <p class="lede">A 2 minute 17 second walkthrough recorded on a live AWS virtax cluster: fork the running writer under load, inspect the proof checks, run a risky migration on the branch, promote the stable writer port, and read the measured evidence.</p>
+  <video controls preload="metadata" poster="poster.jpg" playsinline>
+    <source src="offshoot-demo.mp4" type="video/mp4">
+    <track kind="subtitles" src="offshoot-demo.vtt" srclang="en" label="English" default>
+    Your browser does not support the video tag. <a href="offshoot-demo.mp4">Download the MP4</a>.
+  </video>
+  <div class="meta">
+    <span>2:17 &middot; 1920&times;1080 &middot; H.264 + AAC</span>
+    <span>Recorded 24 Dec 2026 on virtax 0.1.19</span>
+    <span>Synthetic narration (edge-tts)</span>
+  </div>
+  <div class="actions">
+    <a href="offshoot-demo.mp4" download>Download MP4 (11 MB)</a>
+    <a class="ghost" href="offshoot-demo.srt" download>Subtitles (.srt)</a>
+    <a class="ghost" href="https://github.com/beyond-vibe/offshoot">Repository</a>
+    <a class="ghost" href="https://github.com/beyond-vibe/offshoot/blob/main/EVIDENCE.md">Evidence</a>
+  </div>
+  <p class="note">The video is a real screen recording of the local controller against the running AWS cluster, not a mock. The voiceover is synthetic narration generated with edge-tts; subtitles are burned in. The production fixture is synthetic, timings are single-worker AWS nested-virtualisation figures, and the first capture after a host restart can take 4&ndash;5 seconds (the slower cold runs are kept in the repository).</p>
+  <footer>Apache 2.0 &middot; github.com/beyond-vibe/offshoot &middot; beyond-vibe.github.io/offshoot</footer>
+</main>
+</body>
+</html>

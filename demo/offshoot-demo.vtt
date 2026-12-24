@@ -1,0 +1,118 @@
+WEBVTT
+
+1
+00:00:00.100 --> 00:00:05.469
+Copying a production database usually means a dump, a restore, and a
+long wait.
+
+2
+00:00:05.419 --> 00:00:13.316
+Offshoot forks a running Postgres 17 database, memory and disks, into
+an isolated writable branch in about two seconds.
+
+3
+00:00:13.316 --> 00:00:17.385
+The database is not dumped, restored, or restarted.
+
+4
+00:00:18.000 --> 00:00:27.285
+On a 486 megabyte test database with eight concurrent writers, a
+matched dump and restore took between 12.5 and 19.18 seconds.
+
+5
+00:00:27.235 --> 00:00:31.521
+The slowest of five Offshoot forks took 2.23 seconds.
+
+6
+00:00:31.521 --> 00:00:36.138
+That is a 7.6 times gap on the same worker and dataset.
+
+7
+00:00:36.759 --> 00:00:42.895
+Here is the live workspace while a load generator commits about thirty
+writes a second to the primary.
+
+8
+00:00:42.845 --> 00:00:45.345
+I click Fork from primary.
+
+9
+00:00:45.345 --> 00:00:53.317
+Offshoot captures a point of the running machine, copies its frozen
+disks, starts a new machine from that point, and waits for the first
+
+10
+00:00:53.317 --> 00:00:56.824
+The branch is writable a couple of seconds later.
+
+11
+00:00:57.439 --> 00:01:00.756
+Before I trust the copy, Offshoot checks it.
+
+12
+00:01:00.706 --> 00:01:08.971
+The ledger total matches, transfers and events are paired one to one,
+and Postgres reports the same start time as the parent before capture.
+
+13
+00:01:08.971 --> 00:01:12.224
+That proves the database never restarted.
+
+14
+00:01:12.224 --> 00:01:17.134
+Markers written before and after capture show the branch is a real
+point in time.
+
+15
+00:01:17.759 --> 00:01:20.948
+Now I run a risky migration on the branch.
+
+16
+00:01:20.899 --> 00:01:26.614
+The preset updates fourteen thousand rows in a few seconds while the
+primary keeps taking writes.
+
+17
+00:01:26.614 --> 00:01:29.789
+The branch changed; the primary did not.
+
+18
+00:01:30.399 --> 00:01:34.188
+Promotion moves one stable writer port to the branch.
+
+19
+00:01:34.138 --> 00:01:39.597
+Offshoot verifies the database identity through it and leaves the old
+writer on its own port.
+
+20
+00:01:40.209 --> 00:01:44.227
+Evidence lists every measured run, including the slowest.
+
+21
+00:01:44.177 --> 00:01:47.251
+All five paired runs passed every check.
+
+22
+00:01:47.251 --> 00:01:54.956
+Forks took 1.47 to 2.23 seconds, against baselines of 12.5 to 19.18
+seconds.
+
+23
+00:01:54.956 --> 00:01:59.088
+Two cold runs that missed the target stay in the repository.
+
+24
+00:01:59.719 --> 00:02:06.289
+Offshoot runs as a local controller on your own virtax cluster, tested
+on one worker with synthetic data.
+
+25
+00:02:06.239 --> 00:02:12.284
+The first capture after a host restart can take four or five seconds,
+and those slower runs are kept.
+
+26
+00:02:12.284 --> 00:02:16.711
+The repository has the code, evidence, and static walkthrough.
+
