@@ -5,6 +5,7 @@
 **Repeated runs.** 5 product runs (run 1 cold, runs 2–5 warm); **5/5 passed**. The headline below is the slowest run (run 1 of 5). Every run and every failed check is listed; nothing is averaged away.
 
 - **Run:** 2026-12-24t02-13-06z · finished 2026-12-24T02:15:58.313Z · commit `bb03fda`
+- **Provenance note:** `commit` is the HEAD at run start (`bb03fda`); the T23 recheck fixes (warm-up disclosure, parent-boundary fix, stale-check guard) were in the working tree during the run and were committed immediately after as `582a703`. Later commits T24–T27 changed docs, showcase, video and the public repo URL constant, not fork/check/promotion behavior.
 - **Cluster:** virtax f4b34be023851dd2 on AWS ap-southeast-1 · worker m8i.xlarge (EC2 nested virtualization) · control m7i.large · host kernel 7.0.0-1021-aws
 - **Database:** Postgres 17.12 · 20,000 accounts · 1,407,702 transfers · 1,407,702 events · 486.2 MiB
 - **Load (headline run):** 8 concurrent writers · 263 committed · 0 failed · p50 213.5 ms · p95 242.8 ms

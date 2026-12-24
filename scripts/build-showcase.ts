@@ -218,7 +218,7 @@ function build(ev: EvidenceFile): string {
           <li>Point-in-time data without a logical rebuild</li>
           <li>An isolated <span class="code">offshoot-branches</span> network and its own public port</li>
           <li>Writable SQL console on branches only; the writer stays read-only</li>
-          <li>Promotion by re-pointing one stable writer port, with verified rollback</li>
+          <li>Promotion by preflighting old/target markers, re-pointing one stable writer port, verifying target readback + SQL identity, and verified rollback after acknowledged failures (lost-reply edge case disclosed)</li>
           <li>Journaled cleanup, reconcile and pending-release retry</li>
         </ul>
       </div>
@@ -282,7 +282,7 @@ function build(ev: EvidenceFile): string {
           <li><strong>Point</strong> — freezes the running writer's memory and disks; kept for reset, children and cleanup.</li>
           <li><strong>Disk copy-on-write</strong> — copies the point's frozen boot and data disks in parallel; shares storage until the branch writes.</li>
           <li><strong>Machine from point</strong> — resumes Postgres in memory on the isolated <span class="code">offshoot-branches</span> network.</li>
-          <li><strong>Public port + port.point</strong> — per-branch own port and one stable writer port; promotion re-points it with target readback and SQL marker identity verification.</li>
+          <li><strong>Public port + port.point</strong> — per-branch own port and one stable writer port; promotion preflights old/target markers, re-points it, and verifies target readback + SQL marker identity; rollback verification covers acknowledged failures (lost-reply edge case disclosed).</li>
           <li><strong>Networks</strong> — primary and branches have separate virtax networks; branch public ports are restricted by the AWS operator-IP security group.</li>
           <li><strong>Hibernate / wake</strong> — idle branches release the worker and resume on the same port with the same Postgres start time.</li>
           <li><strong>Secret store</strong> — <span class="code">offshoot-pg</span> injects the Postgres password via a <span class="code">SecretRef</span>; branches inherit it through the point.</li>
@@ -322,7 +322,7 @@ pnpm deciding-test --runs 5</pre>
 
   <section aria-label="Caveats">
     <div class="section-head"><h2>Caveats and limits</h2><span class="label">Read before trusting a number</span></div>
-    <ul class="caveats">${caveats.map((c) => `<li>${esc(c)}</li>`).join("")}</ul>
+    <ul class="caveats">${caveats.map((c) => `<li>${esc(c)}</li>`).join("")}<li>Promotion rollback verification applies to acknowledged switch/verification failures; if <span class="code">port.point</span> applies the switch but its reply is lost, the controller currently skips rollback verification and clears the intent (routing unknown; disclosed in README).</li><li>Evidence provenance: the recorded run's <span class="code">commit</span> field is <span class="code">bb03fda</span>; the T23 recheck fixes were in the working tree during the run and were committed immediately after as <span class="code">582a703</span>. Later commits changed docs, showcase, video and the public repo URL constant, not fork/check/promotion behavior.</li></ul>
   </section>
 
   <section aria-label="Repository map">
